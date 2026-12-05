@@ -64,6 +64,7 @@ The current release uses an ad-hoc signature and has no Developer ID signature o
 | WebRTC streaming | Connect directly or use an optional TURN relay. |
 | Windows keyboard mapping | Map Windows Ctrl shortcuts to Mac Command or configure modifier keys individually. |
 | Mobile joystick | On phones and tablets, move the pointer with the joystick, click with the translucent A (left click) and B (right click) buttons and scroll with the wheel on the right. |
+| Mobile zoom and keyboard | Pinch with two fingers to zoom and pan the remote screen, and open the phone keyboard with the toolbar keyboard button to type text, including Korean. |
 | Quality presets | Select capture width, target frame rate and WebRTC encoder bitrate together. Ultra targets a maximum width of 2560 px at 60 fps. |
 
 ## Comparison with Paid Services

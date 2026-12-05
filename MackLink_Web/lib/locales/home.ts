@@ -82,7 +82,7 @@ export const homeMessages: Record<string,string> = {
  "왜 연결 프로그램이 필요한가요?": "Why is the Connector required?",
  "다른 인터넷에서도 접속되나요?": "Can I connect from a different network?",
  "어떤 키를 보낼 수 있나요?": "Which keys can I send?",
- "화면을 클릭하면 입력이 활성화됩니다. 휴대폰에서는 맥북의 입력 칸을 탭하면 휴대폰 키보드가 열려 한글도 입력할 수 있습니다. 브라우저나 운영체제가 선점하는 단축키는 상단의 ⌘C·⌘V·⌘Tab 버튼을 이용하세요. 시스템 보안 화면과 로그인 화면의 제어는 보장하지 않습니다.": "Click the remote screen to enable input. On a phone, tap a text field on the MacBook to open the phone keyboard, which also types Korean. For shortcuts captured by your browser or operating system, use the ⌘C, ⌘V, and ⌘Tab buttons in the toolbar. Control of security and login screens is not guaranteed.",
+ "화면을 클릭하면 입력이 활성화됩니다. 휴대폰에서는 맥북의 입력 칸을 탭한 뒤 상단의 키보드 버튼으로 휴대폰 키보드를 열면 한글도 입력할 수 있습니다. 브라우저나 운영체제가 선점하는 단축키는 상단의 ⌘C·⌘V·⌘Tab 버튼을 이용하세요. 시스템 보안 화면과 로그인 화면의 제어는 보장하지 않습니다.": "Click the remote screen to enable input. On a phone, tap a text field on the MacBook, then open the phone keyboard with the keyboard button in the toolbar; it also types Korean. For shortcuts captured by your browser or operating system, use the ⌘C, ⌘V, and ⌘Tab buttons in the toolbar. Control of security and login screens is not guaranteed.",
  "연결을 즉시 끊으려면?": "How do I disconnect immediately?",
  "현재 지원 범위는 어디까지인가요?": "What is currently supported?",
  "닫기": "Close",

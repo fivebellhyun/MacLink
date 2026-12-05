@@ -7,9 +7,9 @@ import {DEFAULT_KEYBOARD_MAPPING,WINDOWS_KEYBOARD_MAPPING,MODIFIER_KEYS,mappingP
 const sourceLabels={Control:'Ctrl',Meta:'Windows / Command',Alt:'Alt / Option',Shift:'Shift'};
 const targetLabels={Control:'Control ⌃',Meta:'Command ⌘',Alt:'Option ⌥',Shift:'Shift ⇧',None:'사용 안 함'};
 
-export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,viewOnly,onDiagnostics}:{
+export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,viewOnly,onDiagnostics,onReconnectTls}:{
  open:boolean;onOpenChange:(open:boolean)=>void;mapping:KeyboardMapping;
- onMappingChange:(value:KeyboardMapping)=>void;saved:boolean;viewOnly:boolean;onDiagnostics?:()=>Promise<string>;
+ onMappingChange:(value:KeyboardMapping)=>void;saved:boolean;viewOnly:boolean;onDiagnostics?:()=>Promise<string>;onReconnectTls?:()=>void;
 }){
  const {t}=useLocale();
  const dialog=useRef<HTMLDialogElement>(null);
@@ -57,6 +57,7 @@ export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,
     {diagnosticError&&<p role="status" className="remote-settings-note">{t('연결 진단을 표시할 수 없습니다. 다시 시도하세요.')}</p>}
     {report&&<><label htmlFor="connection-diagnostics-report">{t('연결 진단 결과')}</label><textarea ref={diagnosticText} id="connection-diagnostics-report" readOnly value={report} spellCheck={false}/><button type="button" className="keyboard-reset" onClick={()=>void copyReport()}>{t('진단 결과 복사')}</button><p role="status" className="remote-settings-note">{copyStatus==='copied'?t('진단 결과를 복사했습니다.'):copyStatus==='select'?t('자동 복사가 불가능하여 내용을 선택했습니다. Ctrl+C 또는 Command+C로 복사하세요.'):t('문제 확인이 필요할 때 진단 결과를 복사하여 공유할 수 있습니다.')}</p></>}
    </section>}
+   {onReconnectTls&&<button type="button" className="keyboard-reset" onClick={onReconnectTls}>{t('TURN/TLS 443으로 다시 연결')}</button>}
   </div>
   <div className="remote-settings-footer"><span role="status">{t(saved?'이 브라우저에 자동 저장됩니다.':'브라우저에 저장할 수 없어 이번 접속에만 적용됩니다.')}</span><button type="button" onClick={()=>onOpenChange(false)}>{t('완료')}</button></div>
  </dialog>;
