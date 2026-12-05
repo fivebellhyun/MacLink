@@ -18,4 +18,22 @@ class Protocol(unittest.TestCase):
   e={'type':'key','code':'KeyA','down':True,'seq':1};m.accept(e,False);self.assertEqual(sent,[])
   m.accept(e,True);m.accept(e,True);self.assertEqual(sent,[('KeyA',True)])
   ApplicationServices.AXIsProcessTrusted=lambda:False;m.accept(dict(e,seq=2),True);self.assertEqual(len(sent),1)
+ def test_text_types_each_character_without_modifiers(self):
+  posted=[]
+  class Quartz:
+   kCGHIDEventTap='hid'
+   @staticmethod
+   def CGEventCreateKeyboardEvent(source,code,down):return {'code':code,'down':down}
+   @staticmethod
+   def CGEventSetFlags(ev,flags):ev['flags']=flags
+   @staticmethod
+   def CGEventKeyboardSetUnicodeString(ev,length,text):ev['text']=text;ev['length']=length
+   @staticmethod
+   def CGEventPost(tap,ev):posted.append(ev)
+  class ApplicationServices:
+   @staticmethod
+   def AXIsProcessTrusted():return True
+  m=MacInput(Quartz,ApplicationServices);m.release=lambda:None
+  m.accept({'type':'text','text':'한a😀','seq':1},True)
+  self.assertEqual([(ev['text'],ev['length'],ev['down'],ev['flags']) for ev in posted],[('한',1,True,0),('한',1,False,0),('a',1,True,0),('a',1,False,0),('😀',2,True,0),('😀',2,False,0)])
 if __name__=='__main__':unittest.main()
