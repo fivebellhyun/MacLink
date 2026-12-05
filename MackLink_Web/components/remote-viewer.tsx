@@ -9,6 +9,7 @@ import {RemoteSettings} from '@/components/remote-settings';
 import {TouchControls,JoystickToggle,type ScreenRect} from '@/components/touch-controls';
 import {DEFAULT_TOUCH_INPUT_MODE,readTouchInputMode,writeTouchInputMode,type TouchInputMode} from '@/lib/touch-input-mode';
 import {VirtualCursor} from '@/lib/virtual-pointer';
+import {imeDiff} from '@/lib/ime-diff';
 import {ZOOM_IDENTITY,pinchZoom,settleZoom,zoomTransform,type ZoomView,type Point} from '@/lib/pinch-zoom';
 import {useLocale} from '@/components/locale-provider';
 import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll} from '@/lib/screen-continuity';
@@ -216,7 +217,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  function canControl(){return ready&&live.current&&!inputBlocked.current&&s.mode==='control'&&!settingsOpen;}
  // Touch input goes through a hidden text field so the phone's own keyboard can type on the Mac.
  // The keyboard opens only when the user asks for it with the toolbar keyboard button.
- const ime=useRef<HTMLInputElement>(null),composing=useRef(false),keyboardWanted=useRef(false),[keyboardOpen,setKeyboardOpen]=useState(false),[composeText,setComposeText]=useState('');
+ const ime=useRef<HTMLInputElement>(null),composing=useRef(false),keyboardWanted=useRef(false),[keyboardOpen,setKeyboardOpen]=useState(false),imeText=useRef('');
  const virtualKeyboard=()=>(navigator as Navigator&{virtualKeyboard?:{show:()=>void;hide:()=>void}}).virtualKeyboard;
  function keyboardMode(element:HTMLInputElement,open:boolean){
   const vk=virtualKeyboard();
@@ -241,22 +242,30 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   if(e.nativeEvent.isComposing||composing.current||e.keyCode===229||e.key==='Process'||e.key==='Unidentified')return;
   // Printable characters arrive through input events and are sent as text.
   if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return;
-  e.preventDefault();if(!canControl()||!focused.current)return;
+  e.preventDefault();if(!canControl())return;focused.current=true;
   // Phone keyboards often leave `code` empty; their special keys are matched by name and tapped.
   if(!e.code){if(down&&SOFT_KEYS.has(e.key))tapKey(e.key);return;}
   for(const event of keyboard.current.event(e,down,mapping.current))send(event);
  }
- function flushIme(element:HTMLInputElement,inputType=''){
-  const value=element.value;element.value='';setComposeText('');
-  if(!canControl()||!focused.current)return;
-  if(value)send({type:'text',text:value.slice(0,2000)});
-  else if(inputType==='deleteContentBackward')tapKey('Backspace');
-  else if(inputType==='insertLineBreak'||inputType==='insertParagraph')tapKey('Enter');
+ // Mirrors the hidden field's text onto the Mac, including composing Korean, and clears it
+ // between words so it stays short. Clearing waits for composition to end so the IME keeps state.
+ function syncIme(element:HTMLInputElement,inputType='',done=false){
+  const value=element.value,{backspaces,text}=imeDiff(imeText.current,value);imeText.current=value;
+  if(done&&value){element.value='';imeText.current='';}
+  if(!canControl()||document.activeElement!==element)return;
+  focused.current=true;
+  if(!backspaces&&!text){
+   // Nothing left to delete locally: the keyboard's backspace or enter is for the Mac.
+   if(inputType==='deleteContentBackward')tapKey('Backspace');
+   else if(inputType==='insertLineBreak'||inputType==='insertParagraph')tapKey('Enter');
+   return;
+  }
+  for(let i=0;i<backspaces;i++)tapKey('Backspace');
+  if(text)send({type:'text',text:text.slice(0,2000)});
  }
  function imeInput(e:React.FormEvent<HTMLInputElement>){
   const native=e.nativeEvent as InputEvent;
-  if(composing.current||native.isComposing){setComposeText(e.currentTarget.value);return;}
-  flushIme(e.currentTarget,native.inputType);
+  syncIme(e.currentTarget,native.inputType,!(composing.current||native.isComposing));
  }
  // Two fingers zoom and pan the local picture; one finger is the Mac pointer. A touch waits briefly
  // before pressing the mouse so the second finger of a pinch does not click the Mac first.
@@ -322,8 +331,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   {(!hasFrame||ready)&&(problem||(networkNote&&!ready))&&<div className="remote-alert" role="alert">{t(problem||networkNote)}</div>}
   <div ref={surface} className={'remote-surface '+(inputOn?'input-active':'')} tabIndex={0} aria-label={t('원격 맥북 화면. 클릭하면 입력이 시작됩니다. Shift Escape로 입력을 해제합니다.')} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>{if(e.pointerType==='touch')touchPointer(e,'cancel');send({type:'release'});}} onLostPointerCapture={()=>send({type:'release'})} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>key(e,true)} onKeyUp={e=>key(e,false)} onBlur={e=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;send({type:'release'});focused.current=false;setInputOn(false);}} onWheel={e=>{if(inputOn&&live.current&&!inputBlocked.current&&!settingsOpen){e.preventDefault();for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'wheel',dx:Math.max(-2000,Math.min(2000,e.deltaX)),dy:Math.max(-2000,Math.min(2000,e.deltaY))});}}}>
    <video ref={video} autoPlay playsInline muted onWaiting={holdScreen} onStalled={holdScreen} onLoadedMetadata={updateDimensions} onResize={updateDimensions}/><canvas ref={held} className="remote-held-frame" aria-hidden="true"/>
-   {touchDevice&&s.mode==='control'&&<input ref={ime} className="remote-ime" type="text" inputMode="none" enterKeyHint="enter" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} aria-label={t('맥북 키보드 입력')} onKeyDown={e=>imeKey(e,true)} onKeyUp={e=>imeKey(e,false)} onInput={imeInput} onCompositionStart={()=>{composing.current=true;}} onCompositionUpdate={e=>setComposeText(e.data)} onCompositionEnd={e=>{composing.current=false;flushIme(e.currentTarget);}} onBlur={keyboardClosed} onPointerDown={e=>e.stopPropagation()}/>}
-   {composeText&&<div className="remote-compose" aria-hidden="true">{composeText}</div>}
+   {touchDevice&&s.mode==='control'&&<input ref={ime} className="remote-ime" type="text" inputMode="none" enterKeyHint="enter" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} aria-label={t('맥북 키보드 입력')} onKeyDown={e=>imeKey(e,true)} onKeyUp={e=>imeKey(e,false)} onInput={imeInput} onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={e=>{composing.current=false;syncIme(e.currentTarget);}} onBlur={keyboardClosed} onPointerDown={e=>e.stopPropagation()}/>}
    {zoomed&&<button type="button" className="remote-zoom-reset" title={t('원래 크기로')} aria-label={t('원래 크기로')} onPointerDown={e=>e.stopPropagation()} onClick={resetZoom}><ZoomOut size={16}/><span>{t('원래 크기로')}</span></button>}
    {touchDevice&&touchMode==='joystick'&&s.mode==='control'&&(ready||hasFrame)&&<TouchControls cursor={cursor.current} screen={screenRect} disabled={!ready||checking||settingsOpen} onMove={touchMove} onButton={touchButton} onWheel={touchWheel}/>}
    {!ready&&!hasFrame&&<div className="remote-wait"><div className="waiting-orbit"><Monitor size={40} strokeWidth={1.3}/><LoaderCircle size={22} className="spin"/></div><h2>{t(status)}</h2><p>{t('맥북의 연결 프로그램이 실행 중이어야 합니다.')}<br/>{t(ice.current?.turnEnabled?'직접 연결과 TURN 중계 경로를 확인하고 있습니다.':'TURN 미설정 · 직접 연결을 시도합니다.')}</p><button className="button button-white" onClick={()=>end()}>{t('연결 취소')}</button></div>}
