@@ -46,6 +46,35 @@ class SessionAuthorization:
  def retain(self,session):
   return self.session is not None and self.session==session_key(session) and self.age()<self.retention
 
+TEXT_ROLES=frozenset(('AXTextField','AXTextArea','AXComboBox','AXSearchField'))
+
+def text_focused(ax):
+ """Whether the Mac's keyboard focus is in a text field, so a phone viewer can open its keyboard.
+ Only a yes/no leaves the Mac; never the field's role, title or contents."""
+ if not ax.AXIsProcessTrusted():return False
+ system=ax.AXUIElementCreateSystemWide()
+ with contextlib.suppress(Exception):ax.AXUIElementSetMessagingTimeout(system,0.2)
+ error,element=ax.AXUIElementCopyAttributeValue(system,ax.kAXFocusedUIElementAttribute,None)
+ if error or element is None:return False
+ error,role=ax.AXUIElementCopyAttributeValue(element,ax.kAXRoleAttribute,None)
+ if not error and role in TEXT_ROLES:return True
+ if not error and role=='AXWebArea':return False
+ # Custom editors (for example contenteditable) expose a settable text selection.
+ error,settable=ax.AXUIElementIsAttributeSettable(element,'AXSelectedTextRange',None)
+ return not error and bool(settable)
+
+async def watch_text_focus(channel,alive,allowed,check,interval=0.25):
+ """Report text-field focus changes over the control channel while it stays open."""
+ last=None;loop=asyncio.get_running_loop()
+ while alive() and channel.readyState=='open':
+  if allowed():
+   try:editable=bool(await loop.run_in_executor(None,check))
+   except Exception:editable=False
+   if editable!=last and alive() and channel.readyState=='open':
+    last=editable
+    with contextlib.suppress(Exception):channel.send(json.dumps({'type':'focus','editable':editable}))
+  await asyncio.sleep(interval)
+
 class AgentResponseError(RuntimeError):
  def __init__(self,status,message):
   super().__init__(message);self.status=status
@@ -267,6 +296,8 @@ async def main(config_path,status_path=None):
       return
      if channel.label!='control':channel.close();return
      state['channel']=channel
+     if s['mode']=='control':
+      task=asyncio.create_task(watch_text_focus(channel,lambda:current(owner,s,pc),lambda:permitted(owner,s,pc),lambda:text_focused(AX)));notices.add(task);task.add_done_callback(notices.discard)
      @channel.on('message')
      def message(raw):
       if not isinstance(raw,str) or len(raw)>16000 or not permitted(owner,s,pc):return

@@ -1,7 +1,7 @@
 
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {Monitor, MousePointer2, Maximize, Power, Keyboard, Send, X, LoaderCircle, Eye, ShieldCheck, Settings2, Volume2, VolumeX} from 'lucide-react';
+import {Monitor, MousePointer2, Maximize, Power, LoaderCircle, Eye, ShieldCheck, Settings2, Volume2, VolumeX, ZoomOut} from 'lucide-react';
 import {PcmAudioPlayer,PCM_READY,PCM_DISABLED,pcmSignal,supportsPcmAudio} from '@/lib/pcm-audio';
 import {HostAudioControl} from '@/lib/host-audio-control';
 import {PointerMoveScheduler} from '@/lib/pointer-move-scheduler';
@@ -9,6 +9,7 @@ import {RemoteSettings} from '@/components/remote-settings';
 import {TouchControls,JoystickToggle,type ScreenRect} from '@/components/touch-controls';
 import {DEFAULT_TOUCH_INPUT_MODE,readTouchInputMode,writeTouchInputMode,type TouchInputMode} from '@/lib/touch-input-mode';
 import {VirtualCursor} from '@/lib/virtual-pointer';
+import {ZOOM_IDENTITY,pinchZoom,settleZoom,zoomTransform,type ZoomView,type Point} from '@/lib/pinch-zoom';
 import {useLocale} from '@/components/locale-provider';
 import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll} from '@/lib/screen-continuity';
 import {ConnectionDiagnostics,buildConnectionReport} from '@/lib/connection-diagnostics';
@@ -44,7 +45,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  useEffect(()=>{try{const saved=readKeyboardMapping(localStorage);mapping.current=saved;setKeyboardMapping(saved);}catch{setKeyboardSaved(false);}},[]);
  function releaseInput(){send({type:'release'});focused.current=false;setInputOn(false);}
  function changeKeyboardMapping(value:KeyboardMapping){releaseInput();mapping.current={...value};setKeyboardMapping({...value});try{setKeyboardSaved(writeKeyboardMapping(localStorage,value));}catch{setKeyboardSaved(false);}}
- function openSettings(){releaseInput();setTextOpen(false);setSettingsOpen(true);}
+ function openSettings(){releaseInput();setSettingsOpen(true);}
  const video=useRef<HTMLVideoElement>(null),surface=useRef<HTMLDivElement>(null),closed=useRef(false),active=useRef(false),focused=useRef(false),seq=useRef(0),answered=useRef(0);
  // Touch-first devices can add an on-screen joystick to direct taps; both move the same cursor.
  const cursor=useRef(new VirtualCursor()),[touchDevice,setTouchDevice]=useState(false),[touchMode,setTouchMode]=useState<TouchInputMode>(()=>{try{return typeof window==='undefined'?DEFAULT_TOUCH_INPUT_MODE:readTouchInputMode(window.localStorage);}catch{return DEFAULT_TOUCH_INPUT_MODE;}});
@@ -57,7 +58,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  const [networkNote,setNetworkNote]=useState(s.iceConfig?.warning||'');
  const qualityRevision=useRef(0),qualityPending=useRef(false);
  const [quality,setQuality]=useState<VideoQuality>(DEFAULT_VIDEO_QUALITY),[qualityApplied,setQualityApplied]=useState<VideoQuality|null>(null),[qualitySupported,setQualitySupported]=useState<boolean|null>(null),[qualitySaving,setQualitySaving]=useState(false),[qualityError,setQualityError]=useState('');
- const [status,setStatus]=useState(s.status==='approved'?'자동 연결 중':'연결 준비'),[transport,setTransport]=useState('연결 준비'),[ready,setReady]=useState(false),[inputOn,setInputOn]=useState(false),[textOpen,setTextOpen]=useState(false),[text,setText]=useState(''),[problem,setProblem]=useState(''),[dimensions,setDimensions]=useState(''),[latency,setLatency]=useState<number|null>(null);
+ const [status,setStatus]=useState(s.status==='approved'?'자동 연결 중':'연결 준비'),[transport,setTransport]=useState('연결 준비'),[ready,setReady]=useState(false),[inputOn,setInputOn]=useState(false),[problem,setProblem]=useState(''),[dimensions,setDimensions]=useState(''),[latency,setLatency]=useState<number|null>(null);
  async function req(path:string,method='GET',body?:unknown){const r=await fetch('/api/sessions/'+s.id+path,{method,credentials:'same-origin',headers:{'Accept-Language':localeRef.current,Authorization:'Bearer '+s.token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path===''?3000:10000)});if(!r.ok){const d:any=await r.json().catch(()=>null);throw Object.assign(new Error(d?.error||'HTTP '+r.status),{status:r.status});}return r;}
  async function changeQuality(value:string){
   if(!isVideoQuality(value)||!qualitySupported||qualityPending.current||restarting.current||closed.current)return;
@@ -167,7 +168,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   p.oniceconnectionstatechange=()=>{if(peer.current===p&&!closed.current)diagnostics.current.record('ice-state',{generation:generation.current,state:p.iceConnectionState});};
   c.onopen=()=>{if(peer.current===p&&!closed.current)diagnostics.current.record('data-channel',{generation:generation.current,state:'open'});};
   c.onclose=()=>{if(peer.current===p&&!closed.current){diagnostics.current.record('data-channel',{generation:generation.current,state:'closed',reason:'channel-closed'});holdScreen();disconnectedAt.current=Date.now();}};
-  c.onmessage=e=>{if(channel.current!==c)return;try{const msg=JSON.parse(e.data);if(msg.type==='pong'&&live.current)setLatency(Math.round(performance.now()-msg.t));}catch{}};
+  c.onmessage=e=>{if(channel.current!==c)return;try{const msg=JSON.parse(e.data);if(msg.type==='pong'&&live.current)setLatency(Math.round(performance.now()-msg.t));else if(msg.type==='focus')macTextFocus(msg.editable===true);}catch{}};
  }
  async function reconnect(serverGeneration:number,preferred:ConnectionMode=connectionMode.current){
   if(restarting.current||closed.current)return;restarting.current=true;const run=lifecycle.current;
@@ -209,15 +210,104 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   void poll();return()=>{closed.current=true;pointerMoves.current?.cancel();hostAudio.current.bind(null);++lifecycle.current;clearTimeout(timer);clearInterval(pingTimer);clearInterval(routeTimer);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',unload);window.removeEventListener('online',online);window.removeEventListener('offline',offline);stopVideoFrames.current();picture.current?.clear();stopPcm();peer.current?.close();if(audio.current){audio.current.pause();audio.current.srcObject=null;}if(video.current)video.current.srcObject=null;};
  },[]);
  const coords=(e:React.PointerEvent)=>{const el=video.current;if(!el)return null;const r=el.getBoundingClientRect();const w=video.current!.videoWidth,h=video.current!.videoHeight;if(!w||!h)return null;const scale=Math.min(r.width/w,r.height/h);const left=r.left+(r.width-w*scale)/2,top=r.top+(r.height-h*scale)/2;const x=(e.clientX-left)/(w*scale),y=(e.clientY-top)/(h*scale);return{x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y)),inside:x>=0&&x<=1&&y>=0&&y<=1};};
- function pointer(e:React.PointerEvent,action:string){if(!ready||!live.current||inputBlocked.current||s.mode!=='control'||settingsOpen)return;const c=coords(e);if(!c||(!c.inside&&action==='down'))return;e.preventDefault();if(action==='down'){surface.current?.focus();surface.current?.setPointerCapture(e.pointerId);focused.current=true;setInputOn(true);}if(!focused.current)return;cursor.current.set(c.x,c.y);for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'pointer',action,x:c.x,y:c.y,button:e.button<0?0:e.button});if(action==='up'&&surface.current?.hasPointerCapture(e.pointerId))surface.current.releasePointerCapture(e.pointerId);}
- function screenRect():ScreenRect|null{const element=video.current,box=surface.current,w=element?.videoWidth,h=element?.videoHeight;if(!element||!box||!w||!h)return null;const r=box.getBoundingClientRect(),scale=Math.min(r.width/w,r.height/h);return{left:(r.width-w*scale)/2,top:(r.height-h*scale)/2,width:w*scale,height:h*scale};}
- function touchInput(){if(!ready||!live.current||inputBlocked.current||s.mode!=='control'||settingsOpen)return false;if(document.activeElement!==surface.current)surface.current?.focus({preventScroll:true});focused.current=true;setInputOn(true);return true;}
+ function pointer(e:React.PointerEvent,action:string){if(e.pointerType==='touch'){touchPointer(e,action);return;}if(!ready||!live.current||inputBlocked.current||s.mode!=='control'||settingsOpen)return;const c=coords(e);if(!c||(!c.inside&&action==='down'))return;e.preventDefault();if(action==='down'){surface.current?.focus();surface.current?.setPointerCapture(e.pointerId);focused.current=true;setInputOn(true);}if(!focused.current)return;cursor.current.set(c.x,c.y);for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'pointer',action,x:c.x,y:c.y,button:e.button<0?0:e.button});if(action==='up'&&surface.current?.hasPointerCapture(e.pointerId))surface.current.releasePointerCapture(e.pointerId);}
+ function screenRect():ScreenRect|null{const element=video.current,box=surface.current,w=element?.videoWidth,h=element?.videoHeight;if(!element||!box||!w||!h)return null;const b=box.getBoundingClientRect(),r=element.getBoundingClientRect(),scale=Math.min(r.width/w,r.height/h);return{left:r.left-b.left+(r.width-w*scale)/2,top:r.top-b.top+(r.height-h*scale)/2,width:w*scale,height:h*scale};}
+ function touchInput(){if(!canControl())return false;focusTouchKeyboard();focused.current=true;setInputOn(true);return true;}
+ function canControl(){return ready&&live.current&&!inputBlocked.current&&s.mode==='control'&&!settingsOpen;}
+ // Touch input goes through a hidden text field so the phone's own keyboard can type on the Mac.
+ // It opens only while the Mac reports that a text field has keyboard focus.
+ const ime=useRef<HTMLInputElement>(null),composing=useRef(false),macEditable=useRef(false),[composeText,setComposeText]=useState('');
+ const virtualKeyboard=()=>(navigator as Navigator&{virtualKeyboard?:{show:()=>void;hide:()=>void}}).virtualKeyboard;
+ function keyboardMode(element:HTMLInputElement,open:boolean){
+  const vk=virtualKeyboard();
+  if(vk){element.setAttribute('virtualkeyboardpolicy','manual');element.inputMode='text';if(document.activeElement===element)try{if(open)vk.show();else vk.hide();}catch{}return;}
+  // Safari and others follow inputmode changes on the focused field: none hides the keyboard.
+  element.inputMode=open?'text':'none';
+ }
+ function focusTouchKeyboard(){const element=ime.current;if(!element){if(document.activeElement!==surface.current)surface.current?.focus({preventScroll:true});return;}if(document.activeElement!==element){keyboardMode(element,macEditable.current);element.focus({preventScroll:true});}if(macEditable.current)keyboardMode(element,true);}
+ function macTextFocus(editable:boolean){
+  macEditable.current=editable;const element=ime.current;if(!element)return;
+  if(editable&&document.activeElement!==element&&focused.current)element.focus({preventScroll:true});
+  keyboardMode(element,editable);
+ }
+ const SOFT_KEYS=new Set(['Backspace','Enter','Tab','Escape','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown']);
+ function tapKey(code:string){send({type:'key',code,down:true});send({type:'key',code,down:false});}
+ function imeKey(e:React.KeyboardEvent<HTMLInputElement>,down:boolean){
+  e.stopPropagation();
+  if(e.nativeEvent.isComposing||composing.current||e.keyCode===229||e.key==='Process'||e.key==='Unidentified')return;
+  // Printable characters arrive through input events and are sent as text.
+  if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return;
+  e.preventDefault();if(!canControl()||!focused.current)return;
+  // Phone keyboards often leave `code` empty; their special keys are matched by name and tapped.
+  if(!e.code){if(down&&SOFT_KEYS.has(e.key))tapKey(e.key);return;}
+  for(const event of keyboard.current.event(e,down,mapping.current))send(event);
+ }
+ function flushIme(element:HTMLInputElement,inputType=''){
+  const value=element.value;element.value='';setComposeText('');
+  if(!canControl()||!focused.current)return;
+  if(value)send({type:'text',text:value.slice(0,2000)});
+  else if(inputType==='deleteContentBackward')tapKey('Backspace');
+  else if(inputType==='insertLineBreak'||inputType==='insertParagraph')tapKey('Enter');
+ }
+ function imeInput(e:React.FormEvent<HTMLInputElement>){
+  const native=e.nativeEvent as InputEvent;
+  if(composing.current||native.isComposing){setComposeText(e.currentTarget.value);return;}
+  flushIme(e.currentTarget,native.inputType);
+ }
+ // Two fingers zoom and pan the local picture; one finger is the Mac pointer. A touch waits briefly
+ // before pressing the mouse so the second finger of a pinch does not click the Mac first.
+ const touches=useRef(new Map<number,Point>()),gesture=useRef<'idle'|'pending'|'mouse'|'pinch'|'ignore'>('idle');
+ const pendingTouch=useRef<{id:number;x:number;y:number;start:Point;timer:ReturnType<typeof setTimeout>}|null>(null),mouseTouch=useRef<number|null>(null);
+ const zoom=useRef<ZoomView>({...ZOOM_IDENTITY}),pinch=useRef<{start:ZoomView;a:number;b:number;a0:Point;b0:Point}|null>(null),[zoomed,setZoomed]=useState(false);
+ function applyZoom(view:ZoomView){zoom.current=view;const transform=zoomTransform(view);for(const element of [video.current,held.current])if(element){element.style.transformOrigin='0 0';element.style.transform=transform;}setZoomed(view.scale>1);cursor.current.changed();}
+ function resetZoom(){applyZoom({...ZOOM_IDENTITY});}
+ function commitTouch(){
+  const pending=pendingTouch.current;if(!pending)return;pendingTouch.current=null;clearTimeout(pending.timer);
+  if(!canControl()||!focused.current){gesture.current='ignore';return;}
+  gesture.current='mouse';mouseTouch.current=pending.id;cursor.current.set(pending.x,pending.y);
+  send({type:'pointer',action:'down',x:pending.x,y:pending.y,button:0});
+ }
+ function touchPointer(e:React.PointerEvent,action:string){
+  const box=surface.current;if(!box)return;
+  if(e.target instanceof Element&&e.target.closest('.touch-controls,.remote-zoom-reset'))return;
+  const r=box.getBoundingClientRect(),point={x:e.clientX-r.left,y:e.clientY-r.top},map=touches.current;
+  if(action==='down'){
+   e.preventDefault();map.set(e.pointerId,point);try{box.setPointerCapture(e.pointerId);}catch{}
+   if(map.size===2){
+    const pending=pendingTouch.current;if(pending){clearTimeout(pending.timer);pendingTouch.current=null;}
+    if(gesture.current==='mouse'){send({type:'pointer',action:'up',x:cursor.current.x,y:cursor.current.y,button:0});mouseTouch.current=null;}
+    const [a,b]=[...map.keys()];pinch.current={start:{...zoom.current},a,b,a0:map.get(a)!,b0:map.get(b)!};gesture.current='pinch';return;
+   }
+   if(map.size>2||gesture.current!=='idle')return;
+   const c=coords(e);
+   if(!c||!c.inside||!canControl()){gesture.current='ignore';return;}
+   focusTouchKeyboard();focused.current=true;setInputOn(true);
+   pendingTouch.current={id:e.pointerId,x:c.x,y:c.y,start:point,timer:setTimeout(commitTouch,140)};gesture.current='pending';return;
+  }
+  if(!map.has(e.pointerId))return;
+  if(action==='move'){
+   e.preventDefault();map.set(e.pointerId,point);
+   const p=pinch.current;
+   if(gesture.current==='pinch'&&p&&map.has(p.a)&&map.has(p.b)){applyZoom(pinchZoom(p.start,p.a0,p.b0,map.get(p.a)!,map.get(p.b)!,r.width,r.height));return;}
+   const pending=pendingTouch.current;
+   if(gesture.current==='pending'&&pending?.id===e.pointerId&&Math.hypot(point.x-pending.start.x,point.y-pending.start.y)>10)commitTouch();
+   if(gesture.current==='mouse'&&mouseTouch.current===e.pointerId&&focused.current){const c=coords(e);if(c){cursor.current.set(c.x,c.y);send({type:'pointer',action:'move',x:c.x,y:c.y,button:0});}}
+   return;
+  }
+  // up or cancel
+  map.delete(e.pointerId);
+  if(gesture.current==='pending'&&pendingTouch.current?.id===e.pointerId){if(action==='cancel'){clearTimeout(pendingTouch.current.timer);pendingTouch.current=null;}else commitTouch();}
+  if(gesture.current==='mouse'&&mouseTouch.current===e.pointerId){const c=coords(e);if(c&&action!=='cancel')cursor.current.set(c.x,c.y);send({type:'pointer',action:'up',x:cursor.current.x,y:cursor.current.y,button:0});mouseTouch.current=null;gesture.current='ignore';}
+  if(gesture.current==='pinch'&&map.size<2){pinch.current=null;gesture.current='ignore';applyZoom(settleZoom(zoom.current,r.width,r.height));}
+  if(map.size===0)gesture.current='idle';
+ }
+ useEffect(()=>()=>{if(pendingTouch.current)clearTimeout(pendingTouch.current.timer);},[]);
  function touchMove(x:number,y:number){if(touchInput())send({type:'pointer',action:'move',x,y,button:0});}
  function touchWheel(dy:number){if(touchInput())send({type:'wheel',dx:0,dy:Math.max(-2000,Math.min(2000,dy))});}
  function touchButton(button:0|2,down:boolean){if(down&&!touchInput())return false;send({type:'pointer',action:down?'down':'up',x:cursor.current.x,y:cursor.current.y,button});return true;}
  function key(e:React.KeyboardEvent,down:boolean){if(s.mode!=='control'||!live.current||inputBlocked.current||!focused.current||settingsOpen)return;if(e.nativeEvent.isComposing){if(!down)for(const event of keyboard.current.key(e.code,false,mapping.current))send(event);return;}e.preventDefault();if(e.code==='Escape'&&e.shiftKey){releaseInput();surface.current?.blur();return;}for(const event of keyboard.current.event(e,down,mapping.current))send(event);}
  function shortcut(code:string){if(!ready||!live.current||inputBlocked.current)return;releaseInput();send({type:'key',code:'MetaLeft',down:true});send({type:'key',code,down:true});send({type:'key',code,down:false});send({type:'key',code:'MetaLeft',down:false});}
- return <div className="remote-overlay"><header className="remote-toolbar"><div className="remote-title"><Monitor size={19}/><div><strong>{s.name}</strong><small title={t(problem||status)}><span className={'dot '+(ready&&!checking?'green':'')}/>{t(hasFrame&&!ready?'연결 복구 중 · 마지막 화면 유지':checking?'연결 상태 확인 중':ready?transport:status)}{latency!==null?' · '+latency+' ms':''}{dimensions?' · '+dimensions:''}</small></div></div><div className="remote-tools"><label className="quality-picker" title={t('송출 해상도와 목표 프레임 수를 조절합니다. 실제 크기는 맥 화면과 연결 상태에 따라 달라집니다.')+' '+qualityProfileDescription(QUALITY_PROFILES.find(p=>p.id===quality)!,t)}><span>{t('화질')}</span><select aria-label={t('원격 화면 화질')} value={quality} disabled={!qualitySupported||qualityPending.current||restarting.current} onChange={e=>void changeQuality(e.target.value)}>{QUALITY_PROFILES.map(p=><option key={p.id} value={p.id}>{qualityProfileLabel(p,t)}</option>)}</select><small aria-live="polite">{t(qualitySaving?'전달 중':qualitySupported&&qualityApplied!==quality?'적용 중':qualitySupported?'적용됨':'')}</small></label><button className={audioBlocked?'audio-blocked':''} onClick={toggleAudio} disabled={!hasAudio||!ready||checking} aria-pressed={soundEnabled&&!audioBlocked} title={t(audioBlocked?'소리를 재생하려면 눌러 주세요.':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':audioSupported===false?'시스템 소리를 지원하는 연결 프로그램이 필요합니다.':'시스템 소리 대기 중')}><span aria-hidden="true">{soundEnabled&&!audioBlocked?<Volume2 size={17}/>:<VolumeX size={17}/>}</span><span>{t(audioBlocked?'소리 켜기':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':'시스템 소리')}</span></button>{quality==='ultra'&&pcmCapable&&pcmAvailable&&soundEnabled&&!pcm.current&&<button onClick={startPcmFromGesture} disabled={!ready||checking} title={t('PCM 소리 켜기')}>{t('PCM 소리 켜기')}</button>}<small className="audio-format" aria-live="polite">{pcmPhase==='playing'?t('PCM 48kHz 스테레오'):pcmPhase==='buffering'?t('PCM 버퍼링 중'):opusPlaying?'Opus':''}</small>{s.mode==='control'&&<>{touchDevice&&<JoystickToggle enabled={touchMode==='joystick'} onChange={on=>chooseTouchMode(on?'joystick':'touch')}/>}<button title={t('맥에서 복사')} onClick={()=>shortcut('KeyC')} disabled={!ready||checking}>⌘C</button><button title={t('맥에서 붙여넣기')} onClick={()=>shortcut('KeyV')} disabled={!ready||checking}>⌘V</button><button title={t('맥 앱 전환')} onClick={()=>shortcut('Tab')} disabled={!ready||checking}>⌘Tab</button><button onClick={()=>{send({type:'release'});focused.current=false;setInputOn(false);setTextOpen(!textOpen);}} disabled={!ready||checking}><Keyboard size={17}/><span>{t('텍스트 보내기')}</span></button></>}<button title={t('전체 화면 · Esc로 나가기')} disabled={!ready&&!hasFrame} onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen();else void surface.current?.requestFullscreen().catch(()=>setProblem('전체 화면 전환을 사용할 수 없습니다.'));}}><Maximize size={18}/></button><button title={t('원격 연결 설정')} aria-label={t('원격 연결 설정')} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings2 size={18}/><span>{t('설정')}</span></button><button className="disconnect" onClick={()=>end()}><Power size={16}/><span>{t('연결 종료')}</span></button></div></header>
+ return <div className="remote-overlay"><header className="remote-toolbar"><div className="remote-title"><Monitor size={19}/><div><strong>{s.name}</strong><small title={t(problem||status)}><span className={'dot '+(ready&&!checking?'green':'')}/>{t(hasFrame&&!ready?'연결 복구 중 · 마지막 화면 유지':checking?'연결 상태 확인 중':ready?transport:status)}{latency!==null?' · '+latency+' ms':''}{dimensions?' · '+dimensions:''}</small></div></div><div className="remote-tools"><label className="quality-picker" title={t('송출 해상도와 목표 프레임 수를 조절합니다. 실제 크기는 맥 화면과 연결 상태에 따라 달라집니다.')+' '+qualityProfileDescription(QUALITY_PROFILES.find(p=>p.id===quality)!,t)}><span>{t('화질')}</span><select aria-label={t('원격 화면 화질')} value={quality} disabled={!qualitySupported||qualityPending.current||restarting.current} onChange={e=>void changeQuality(e.target.value)}>{QUALITY_PROFILES.map(p=><option key={p.id} value={p.id}>{qualityProfileLabel(p,t)}</option>)}</select><small aria-live="polite">{t(qualitySaving?'전달 중':qualitySupported&&qualityApplied!==quality?'적용 중':qualitySupported?'적용됨':'')}</small></label><button className={audioBlocked?'audio-blocked':''} onClick={toggleAudio} disabled={!hasAudio||!ready||checking} aria-pressed={soundEnabled&&!audioBlocked} title={t(audioBlocked?'소리를 재생하려면 눌러 주세요.':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':audioSupported===false?'시스템 소리를 지원하는 연결 프로그램이 필요합니다.':'시스템 소리 대기 중')}><span aria-hidden="true">{soundEnabled&&!audioBlocked?<Volume2 size={17}/>:<VolumeX size={17}/>}</span><span>{t(audioBlocked?'소리 켜기':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':'시스템 소리')}</span></button>{quality==='ultra'&&pcmCapable&&pcmAvailable&&soundEnabled&&!pcm.current&&<button onClick={startPcmFromGesture} disabled={!ready||checking} title={t('PCM 소리 켜기')}>{t('PCM 소리 켜기')}</button>}<small className="audio-format" aria-live="polite">{pcmPhase==='playing'?t('PCM 48kHz 스테레오'):pcmPhase==='buffering'?t('PCM 버퍼링 중'):opusPlaying?'Opus':''}</small>{s.mode==='control'&&<>{touchDevice&&<JoystickToggle enabled={touchMode==='joystick'} onChange={on=>chooseTouchMode(on?'joystick':'touch')}/>}<button title={t('맥에서 복사')} onClick={()=>shortcut('KeyC')} disabled={!ready||checking}>⌘C</button><button title={t('맥에서 붙여넣기')} onClick={()=>shortcut('KeyV')} disabled={!ready||checking}>⌘V</button><button title={t('맥 앱 전환')} onClick={()=>shortcut('Tab')} disabled={!ready||checking}>⌘Tab</button></>}<button title={t('전체 화면 · Esc로 나가기')} disabled={!ready&&!hasFrame} onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen();else void surface.current?.requestFullscreen().catch(()=>setProblem('전체 화면 전환을 사용할 수 없습니다.'));}}><Maximize size={18}/></button><button title={t('원격 연결 설정')} aria-label={t('원격 연결 설정')} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings2 size={18}/><span>{t('설정')}</span></button><button className="disconnect" onClick={()=>end()}><Power size={16}/><span>{t('연결 종료')}</span></button></div></header>
   {qualitySupported===false&&<div className="remote-quality-note">{t('화질을 선택하려면 맥북에 최신 MacLink 메뉴바 앱을 설치하고 연결을 다시 시작하세요.')} <a href={CONNECTOR_DOWNLOAD_URL} download>{t('앱 받기')}</a> · <a href={CONNECTOR_RELEASES_URL} target="_blank" rel="noreferrer">{t('릴리스')}</a></div>}
   {!soundEnabled&&<div className="audio-note" role="status">{t(hostAudioEnabled===false?'호스트 오디오 중단 요청이 적용되었습니다.':'브라우저 소리는 꺼졌습니다. 호스트 오디오 중단은 지원되는 연결 프로그램에서 확인됩니다.')}</div>}
   {pcmNote&&<div className="audio-note" role="status">{t(pcmNote)}</div>}
@@ -226,12 +316,15 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   {!hasAudio&&audioSupported===true&&audioError&&<div className="audio-note" role="status">{t('시스템 소리를 사용할 수 없습니다. MacLink 권한과 설정을 확인하세요.')}</div>}
   {qualityError&&<div className="remote-alert" role="alert">{t(qualityError)}</div>}
   {(!hasFrame||ready)&&(problem||(networkNote&&!ready))&&<div className="remote-alert" role="alert">{t(problem||networkNote)}</div>}
-  <div ref={surface} className={'remote-surface '+(inputOn?'input-active':'')} tabIndex={0} aria-label={t('원격 맥북 화면. 클릭하면 입력이 시작됩니다. Shift Escape로 입력을 해제합니다.')} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={()=>send({type:'release'})} onLostPointerCapture={()=>send({type:'release'})} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>key(e,true)} onKeyUp={e=>key(e,false)} onBlur={e=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;send({type:'release'});focused.current=false;setInputOn(false);}} onWheel={e=>{if(inputOn&&live.current&&!inputBlocked.current&&!settingsOpen){e.preventDefault();for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'wheel',dx:Math.max(-2000,Math.min(2000,e.deltaX)),dy:Math.max(-2000,Math.min(2000,e.deltaY))});}}}>
+  <div ref={surface} className={'remote-surface '+(inputOn?'input-active':'')} tabIndex={0} aria-label={t('원격 맥북 화면. 클릭하면 입력이 시작됩니다. Shift Escape로 입력을 해제합니다.')} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>{if(e.pointerType==='touch')touchPointer(e,'cancel');send({type:'release'});}} onLostPointerCapture={()=>send({type:'release'})} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>key(e,true)} onKeyUp={e=>key(e,false)} onBlur={e=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;send({type:'release'});focused.current=false;setInputOn(false);}} onWheel={e=>{if(inputOn&&live.current&&!inputBlocked.current&&!settingsOpen){e.preventDefault();for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'wheel',dx:Math.max(-2000,Math.min(2000,e.deltaX)),dy:Math.max(-2000,Math.min(2000,e.deltaY))});}}}>
    <video ref={video} autoPlay playsInline muted onWaiting={holdScreen} onStalled={holdScreen} onLoadedMetadata={updateDimensions} onResize={updateDimensions}/><canvas ref={held} className="remote-held-frame" aria-hidden="true"/>
+   {touchDevice&&s.mode==='control'&&<input ref={ime} className="remote-ime" type="text" inputMode="none" enterKeyHint="enter" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} aria-label={t('맥북 키보드 입력')} onKeyDown={e=>imeKey(e,true)} onKeyUp={e=>imeKey(e,false)} onInput={imeInput} onCompositionStart={()=>{composing.current=true;}} onCompositionUpdate={e=>setComposeText(e.data)} onCompositionEnd={e=>{composing.current=false;flushIme(e.currentTarget);}} onPointerDown={e=>e.stopPropagation()}/>}
+   {composeText&&<div className="remote-compose" aria-hidden="true">{composeText}</div>}
+   {zoomed&&<button type="button" className="remote-zoom-reset" title={t('원래 크기로')} aria-label={t('원래 크기로')} onPointerDown={e=>e.stopPropagation()} onClick={resetZoom}><ZoomOut size={16}/><span>{t('원래 크기로')}</span></button>}
    {touchDevice&&touchMode==='joystick'&&s.mode==='control'&&(ready||hasFrame)&&<TouchControls cursor={cursor.current} screen={screenRect} disabled={!ready||checking||settingsOpen} onMove={touchMove} onButton={touchButton} onWheel={touchWheel}/>}
    {!ready&&!hasFrame&&<div className="remote-wait"><div className="waiting-orbit"><Monitor size={40} strokeWidth={1.3}/><LoaderCircle size={22} className="spin"/></div><h2>{t(status)}</h2><p>{t('맥북의 연결 프로그램이 실행 중이어야 합니다.')}<br/>{t(ice.current?.turnEnabled?'직접 연결과 TURN 중계 경로를 확인하고 있습니다.':'TURN 미설정 · 직접 연결을 시도합니다.')}</p><button className="button button-white" onClick={()=>end()}>{t('연결 취소')}</button></div>}
-  </div><audio ref={audio} className="remote-audio" aria-hidden="true"/><footer className="remote-footer"><span>{s.mode==='view'?<Eye size={15}/>:<MousePointer2 size={15}/>} {t(hasFrame&&!ready?'마지막 화면을 유지하며 다시 연결하고 있습니다.':checking?'연결 상태 확인 중':s.mode==='view'?'보기 전용':touchDevice?(touchMode==='joystick'?'조이스틱으로 포인터를 움직이고 A(좌클릭)·B(우클릭)로 클릭, 오른쪽 휠로 스크롤하세요 · 화면을 탭해도 클릭됩니다':'화면을 탭하면 그 위치를 클릭하고, 끌면 드래그합니다'):inputOn?'키보드·마우스 입력 중 · Shift + Esc로 해제':'화면을 클릭하면 키보드·마우스 입력 시작')}</span>{active.current&&ice.current?.tls443&&<button onClick={()=>{tlsTried.current=true;void reconnect(generation.current,'tls');}}>{t('TURN/TLS 443으로 다시 연결')}</button>}<span><ShieldCheck size={14}/>{t('내 계정 연결')}</span></footer>
+  </div><audio ref={audio} className="remote-audio" aria-hidden="true"/><footer className="remote-footer"><span>{s.mode==='view'?<Eye size={15}/>:<MousePointer2 size={15}/>} {t(hasFrame&&!ready?'마지막 화면을 유지하며 다시 연결하고 있습니다.':checking?'연결 상태 확인 중':s.mode==='view'?(touchDevice?'보기 전용 · 두 손가락으로 확대/축소':'보기 전용'):touchDevice?(touchMode==='joystick'?'조이스틱으로 포인터를 움직이고 A(좌클릭)·B(우클릭)로 클릭, 오른쪽 휠로 스크롤하세요 · 화면을 탭해도 클릭됩니다 · 두 손가락으로 확대/축소':'화면을 탭하면 그 위치를 클릭하고, 끌면 드래그합니다 · 두 손가락으로 확대/축소'):inputOn?'키보드·마우스 입력 중 · Shift + Esc로 해제':'화면을 클릭하면 키보드·마우스 입력 시작')}</span>{active.current&&ice.current?.tls443&&<button onClick={()=>{tlsTried.current=true;void reconnect(generation.current,'tls');}}>{t('TURN/TLS 443으로 다시 연결')}</button>}<span><ShieldCheck size={14}/>{t('내 계정 연결')}</span></footer>
   <RemoteSettings open={settingsOpen} onOpenChange={setSettingsOpen} mapping={keyboardMapping} onMappingChange={changeKeyboardMapping} saved={keyboardSaved} viewOnly={s.mode!=='control'} onDiagnostics={connectionReport}/>
-  {textOpen&&<div className="text-send"><div><strong>{t('맥북에 텍스트 보내기')}</strong><button onClick={()=>setTextOpen(false)} aria-label={t('닫기')}><X size={16}/></button></div><p>{t('현재 맥북에서 선택된 입력 칸에 텍스트를 입력합니다.')}</p><textarea value={text} onChange={e=>setText(e.target.value)} maxLength={2000} placeholder={t('한글 문장이나 긴 텍스트를 입력하세요')}/><button className="button button-green" disabled={!text||!ready||checking} onClick={()=>{send({type:'text',text});setText('');setTextOpen(false);}}><Send size={15}/>{t('보내기')}</button></div>}
+
  </div>;
 }
