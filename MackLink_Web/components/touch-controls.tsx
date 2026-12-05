@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useRef,type PointerEvent as ReactPointerEvent} from 'react';
-import {Check,ChevronDown,ChevronUp} from 'lucide-react';
+import {Check,ChevronDown,ChevronUp,Keyboard} from 'lucide-react';
 import {useLocale} from '@/components/locale-provider';
 import {stickVector,WheelAccumulator,WHEEL_DRAG_GAIN,WHEEL_STEP,type Stick,type VirtualCursor} from '@/lib/virtual-pointer';
 
@@ -203,4 +203,16 @@ export function JoystickToggle({enabled,onChange}:{enabled:boolean;onChange:(ena
  return <button type="button" role="checkbox" aria-checked={enabled} className="joystick-toggle" title={t(enabled?'조이스틱 숨기기':'조이스틱 표시')} onClick={()=>onChange(!enabled)}>
   <span className="joystick-check" aria-hidden="true">{enabled&&<Check size={12} strokeWidth={3.2}/>}</span><span>{t('조이스틱')}</span>
  </button>;
+}
+
+/**
+ * Small keyboard button above the scroll wheel that opens or closes the phone keyboard for typing
+ * on the Mac. Shown on touch devices whether or not the joystick is.
+ */
+export function TouchKeyboardButton({open,disabled,onToggle}:{open:boolean;disabled:boolean;onToggle:()=>void}){
+ const {t}=useLocale();
+ // Pointer events stay here so the screen does not click the Mac, and the text field keeps focus.
+ return <button type="button" tabIndex={-1} className={'touch-keyboard'+(open?' active':'')} aria-pressed={open} aria-label={t(open?'키보드 닫기':'키보드 열기')} title={t(open?'키보드 닫기':'키보드 열기')} disabled={disabled}
+  onPointerDown={e=>{e.preventDefault();e.stopPropagation();}} onPointerUp={stop} onPointerMove={stop} onPointerCancel={stop} onContextMenu={e=>{e.preventDefault();e.stopPropagation();}}
+  onClick={e=>{e.stopPropagation();onToggle();}}><Keyboard size={17} strokeWidth={2.1} aria-hidden="true"/></button>;
 }

@@ -118,10 +118,12 @@ class MacInput:
    ev=q.CGEventCreateScrollWheelEvent(None,q.kCGScrollEventUnitPixel,2,-round(e['dy']),-round(e['dx']));q.CGEventSetFlags(ev,self.flags());q.CGEventPost(q.kCGHIDEventTap,ev)
   elif t=='text':
    self.release()
-   for i in range(0,len(e['text']),20):
-    text=e['text'][i:i+20]
+   # One character per event with no modifier flags: some apps read only the first character of
+   # a Unicode key event, and an inherited Command or Control flag would turn letters into shortcuts.
+   for char in e['text']:
+    units=len(char.encode('utf-16-le'))//2
     for down in (True,False):
-     ev=q.CGEventCreateKeyboardEvent(None,0,down);q.CGEventKeyboardSetUnicodeString(ev,len(text.encode('utf-16-le'))//2,text);q.CGEventPost(q.kCGHIDEventTap,ev)
+     ev=q.CGEventCreateKeyboardEvent(None,0,down);q.CGEventSetFlags(ev,0);q.CGEventKeyboardSetUnicodeString(ev,units,char);q.CGEventPost(q.kCGHIDEventTap,ev)
 
 async def main(config_path,status_path=None):
  if sys.platform!='darwin':raise SystemExit('MacLink Connector requires macOS.')
