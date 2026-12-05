@@ -61,7 +61,7 @@ export const legalDocuments:Record<LegalKind,Record<LegalLanguage,LegalContent>>
               ],
               [
                 "화면·시스템 오디오·원격 입력",
-                "선택한 화면, Mac의 시스템 소리, 마우스 좌표·클릭·휠, 키 이벤트, 텍스트 보내기로 제출한 내용. 마이크는 수집하지 않습니다.",
+                "선택한 화면, Mac의 시스템 소리, 마우스 좌표·클릭·휠, 키 이벤트, 휴대폰 키보드로 입력한 텍스트. 마이크는 수집하지 않습니다.",
                 "같은 계정으로 로그인한 원격 컴퓨터에 화면·소리를 전달하고 허용한 입력을 실행 — 서비스 서버에 저장하지 않고 WebRTC로 전달"
               ],
               [
@@ -288,7 +288,7 @@ export const legalDocuments:Record<LegalKind,Record<LegalLanguage,LegalContent>>
               ],
               [
                 "Screens, system audio and remote input",
-                "Selected screen, Mac system sound, pointer coordinates/clicks/wheel, key events and Send text contents. The microphone is not captured.",
+                "Selected screen, Mac system sound, pointer coordinates/clicks/wheel, key events and text typed with a phone keyboard. The microphone is not captured.",
                 "Deliver screen/system sound to a computer signed in to the same account and execute authorized input over WebRTC without server storage"
               ],
               [
