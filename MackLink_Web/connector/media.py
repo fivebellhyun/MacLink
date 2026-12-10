@@ -2,25 +2,63 @@
 import asyncio, time, threading
 from collections import deque
 from fractions import Fraction
+from typing import NamedTuple
 from aiortc import AudioStreamTrack, VideoStreamTrack
 from aiortc.mediastreams import MediaStreamError
 from av import AudioFifo, AudioFrame, AudioResampler, VideoFrame
+from av.video.reformatter import VideoReformatter
+from native_memory import native_pool
+#: An unchanged screen is still sent this often (seconds), so the viewer keeps a live picture.
+STATIC_KEEPALIVE=1.0
+
+class ScreenImage(NamedTuple):
+ """Raw BGRA pixels as captured; `stride` is the byte length of one source row."""
+ data:bytes
+ width:int
+ height:int
+ stride:int
+
+def screen_frame(image,max_width=None,reformatter=None):
+ """Copy BGRA pixels once into a frame, then scale and convert to yuv420p in one pass.
+
+ Passing the same `reformatter` for every frame reuses one scaler instead of building a new one.
+ """
+ frame=VideoFrame(image.width,image.height,'bgra');plane=frame.planes[0];row=image.width*4
+ if plane.line_size==image.stride==row and len(image.data)==plane.buffer_size:plane.update(image.data)
+ else:
+  target=memoryview(plane);source=memoryview(image.data);line=plane.line_size
+  for y in range(image.height):target[y*line:y*line+row]=source[y*image.stride:y*image.stride+row]
+ width,height=image.width,image.height
+ if max_width is not None and width>max_width:height=max(1,round(height*max_width/width));width=max_width
+ # The encoders take yuv420p, so this one conversion replaces their own.
+ return (reformatter or VideoReformatter()).reformat(frame,width,height,'yuv420p',interpolation='BICUBIC')
+
 class DesktopVideoTrack(VideoStreamTrack):
- def __init__(self,capture,executor,fps=15,gate=None):
+ def __init__(self,capture,executor,fps=15,gate=None,max_width=None,keepalive=STATIC_KEEPALIVE):
   super().__init__();self.set_fps(fps);self.capture=capture;self.executor=executor;self.origin=time.monotonic();self.last=None;self.gate=gate or (lambda:True);self.paused=False;self.revision=0;self.changed=asyncio.Event();self.inflight=None
+  self.max_width=max_width or (lambda:None);self.keepalive=keepalive;self.previous=None;self.sent=None
+  self.reformatter=VideoReformatter();self.convert_lock=threading.Lock()
  def set_fps(self,fps):
   if isinstance(fps,bool) or not isinstance(fps,(int,float)) or not 1<=fps<=60:raise ValueError('Invalid frame rate')
   self.fps=fps
  def pause(self):
   if not self.paused:self.paused=True;self.revision+=1
-  self.changed.set()
+  # The first frame after a pause is always sent, even if the screen did not change.
+  self.previous=None;self.changed.set()
  def resume(self):
   if self.readyState=='live':self.paused=False;self.changed.set()
  def stop(self):
-  self.revision+=1;super().stop();self.changed.set()
+  self.revision+=1;super().stop();self.previous=None;self.changed.set()
   if self.inflight:self.inflight.cancel()
  def permitted(self):
   return self.readyState=='live' and not self.paused and self.gate()
+ def _frame(self,image,started):
+  """Runs in the capture worker: skip an unchanged screen, otherwise build the frame here so
+  pixel conversion never blocks the event loop that also handles remote input."""
+  if isinstance(image,ScreenImage):
+   if self.previous is not None and self.sent is not None and started-self.sent<self.keepalive and image.data==self.previous:return None,image.data
+   with self.convert_lock:return screen_frame(image,self.max_width(),self.reformatter),image.data
+  return VideoFrame.from_image(image),None
  async def recv(self):
   while self.readyState=='live':
    if not self.permitted():
@@ -34,7 +72,10 @@ class DesktopVideoTrack(VideoStreamTrack):
    def capture_if_permitted():
     if revision!=self.revision or not self.permitted():return None
     started=time.monotonic()
-    return self.capture(),started
+    with native_pool():
+     image=self.capture()
+     if image is None:return None,None,started
+     return (*self._frame(image,started),started)
    pending=asyncio.get_running_loop().run_in_executor(self.executor,capture_if_permitted);self.inflight=pending
    try:result=await pending
    except asyncio.CancelledError:
@@ -45,13 +86,14 @@ class DesktopVideoTrack(VideoStreamTrack):
    # A capture already running in a worker cannot be cancelled. Discard its
    # result if permission expired or this attachment was paused/replaced.
    if result is None or revision!=self.revision or not self.permitted():continue
-   image,started=result
-   if image is None:continue
-   frame=VideoFrame.from_image(image)
-   if revision!=self.revision or not self.permitted():continue
+   frame,signature,started=result
    # Pace from the actual capture start. Slow frames reset this anchor instead
    # of building a backlog, and capture/conversion time consumes the interval.
-   self.last=started;frame.pts=int((started-self.origin)*90000);frame.time_base=Fraction(1,90000)
+   if frame is None:
+    if signature is not None:self.last=started
+    continue
+   self.last=started;self.previous=signature;self.sent=started
+   frame.pts=int((started-self.origin)*90000);frame.time_base=Fraction(1,90000)
    return frame
   raise MediaStreamError
 

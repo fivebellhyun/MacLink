@@ -331,8 +331,7 @@ class ConnectorPanel:
         self.buttons['account'].append(_button(setup, 'Google 계정으로 연결', ((16, 72), (356, 40)), target, 'connectGoogle:', primary=True, symbol='person.crop.circle', rounded=True))
         self.registration_settings = _label(setup, '브라우저에서 로그인하면 이 Mac이 자동으로 등록됩니다.', ((18, 132), (244, 52)), 12, secondary=True, lines=3)
         self.buttons['cancelEnrollment'].append(_button(setup, '취소', ((274, 136), (98, 40)), target, 'cancelEnrollment:', rounded=True))
-        self.buttons['import'] = [_button(setup, '고급: 기기 키 가져오기…', ((16, 194), (218, 40)), target, 'importKey:', symbol='square.and.arrow.down')]
-        self.buttons['log'] = [_button(setup, '로그 열기', ((246, 194), (126, 40)), target, 'openLog:', symbol='doc.text')]
+        self.buttons['import'] = [_button(setup, '고급: 기기 키 가져오기…', ((16, 194), (356, 40)), target, 'importKey:', symbol='square.and.arrow.down')]
 
         controls = _card(page, ((0, 264), (388, 176)))
         _label(controls, '커넥터', ((18, 15), (352, 20)), 15, bold=True)
@@ -495,7 +494,7 @@ class ConnectorPanel:
         elif snapshot.get('online'):
             notice = '서버에 연결되어 있습니다.\n웹에서 이 Mac을 선택해 연결을 요청하세요.'
         else:
-            notice = '기기 키와 서버 연결 상태를 확인해 주세요.\n연결 설정과 로그는 설정 탭에서 볼 수 있습니다.'
+            notice = '기기 키와 서버 연결 상태를 확인해 주세요.\n연결 설정은 설정 탭에서 볼 수 있습니다.'
         self.notice.setStringValue_(tr(notice))
         _center_notice(self.notice)
 
@@ -505,4 +504,4 @@ def preview_snapshot():
     return {'connection': tr('미리보기'), 'device': tr('MacLink 메뉴 막대 앱'), 'session': tr('확인 안 함'),
             'screen': None, 'input': None, 'online': False, 'running': False, 'login': False,
             'preview': True, 'enabled': {key: False for key in
-                ('account', 'cancelEnrollment', 'site', 'start', 'stop', 'restart', 'import', 'log', 'screenPane', 'inputPane')}}
+                ('account', 'cancelEnrollment', 'site', 'start', 'stop', 'restart', 'import', 'screenPane', 'inputPane')}}

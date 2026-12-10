@@ -55,14 +55,13 @@ Menu and troubleshooting
   opens My devices instead of silently creating a duplicate registration.
 - Manual connection-key import is an advanced recovery option.
 - Open MacLink website opens the configured website.
-- Open log opens the local connector log. Do not share your config.json or key.
 - Start at login enables or disables automatic launch after login.
 - Quit MacLink stops the worker and removes the menu bar icon.
 
 Installing the app or granting permissions alone does not prove it is online.
 Check the actual menu/website status. If Setup in progress appears, finish
-browser approval and keep the Connector running. If offline, check the website,
-network, and recent log. For browser problems, use Settings > Connection
+browser approval and keep the Connector running. If offline, check the website
+and network. For browser problems, use Settings > Connection
 Diagnostics. Reports omit addresses, credentials, desktop content, and input.
 
 If upgrading from the old Python/Terminal installation, stop its Terminal process

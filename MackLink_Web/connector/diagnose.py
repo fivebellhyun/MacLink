@@ -23,18 +23,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def safe(value):
     return re.sub(r'(?i)[a-f0-9]{64}', '[device key hidden]', str(value))[:400]
 
-def recent_messages():
-    try:
-        with (ROOT/'connector.log').open('rb') as log:
-            log.seek(0,2)
-            log.seek(max(0,log.tell()-16384))
-            lines = log.read().decode(errors='replace').splitlines()[-20:]
-        print('Recent connector messages (also useful when the connector is online):')
-        for line in lines:
-            print(safe(line))
-    except OSError:
-        print('No autostart log was found. If the connector was started manually, check its Terminal window.')
-
 def server_check(config, timeout=6):
     site = str(config.get('site', '')).rstrip('/')
     u = urlparse(site)
@@ -99,7 +87,6 @@ def main():
             info = data.get('info', {})
             print('Server authentication succeeded - connector '+VERSION+' online')
             print('Autostart permissions - screen:', bool(info.get('screen')), '/ input:', bool(info.get('accessibility')))
-            recent_messages()
             return 0
         if time.monotonic() >= deadline:
             break
@@ -113,7 +100,6 @@ def main():
         for line in job.stdout.splitlines():
             if re.match(r'\s*(state|pid|last exit code) =', line):
                 print('Autostart service:', line.strip())
-    recent_messages()
     print('Share these diagnostic results to help identify the remaining issue. Do not share config.json.')
     return 1
 

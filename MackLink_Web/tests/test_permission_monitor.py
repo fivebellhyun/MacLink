@@ -96,6 +96,19 @@ class PermissionSnapshotTests(unittest.TestCase):
   trusted[0]=False;controller.accept({**event,'seq':2},self.monitor.allows(True))
   self.assertEqual(checks,[1,1]);self.assertEqual(sent,[('KeyA',True)])
 
+ def test_idle_bounds_are_configurable_and_validated(self):
+  monitor=PermissionMonitor(self.check_screen,self.check_control,idle_interval=2,idle_max_age=5,clock=lambda:self.now,active=False)
+  try:
+   monitor.refresh();self.now+=4.9;self.assertEqual(monitor.read(),(True,True))
+   self.now+=.2;self.assertIsNone(monitor.read())
+  finally:monitor.stop()
+  for bad in ({'idle_interval':0},{'idle_interval':2,'idle_max_age':1}):
+   with self.assertRaises(ValueError):PermissionMonitor(self.check_screen,self.check_control,**bad)
+
+ def test_idle_watchdog_release_makes_no_native_calls(self):
+  # Empty namespaces: any CoreGraphics call from release() would raise.
+  MacInput(SimpleNamespace(),SimpleNamespace()).release()
+
 
 class PermissionWorkerTests(unittest.IsolatedAsyncioTestCase):
  async def test_idle_cadence_is_low_but_session_activation_wakes_the_worker(self):

@@ -31,7 +31,7 @@ ENGLISH = {
     '이 Mac을 다시 연결할까요?': 'Reconnect this Mac?',
     '브라우저에서 Google 계정을 확인한 뒤 새 연결 키로 교체합니다. 등록이 완료되기 전까지 기존 설정은 유지됩니다.': 'Confirm your Google account in the browser to replace the connection key. Your existing settings remain until registration completes.',
     '기기를 연결할 수 없습니다': 'Could not connect this Mac',
-    '등록 정보를 안전하게 저장하지 못했습니다. 로그나 기기 키를 공유하지 말고 다시 시도해 주세요.': 'Could not store registration safely. Try again without sharing logs or connection keys.',
+    '등록 정보를 안전하게 저장하지 못했습니다. 기기 키를 공유하지 말고 다시 시도해 주세요.': 'Could not store registration safely. Try again without sharing your connection key.',
     '홈': 'Home', '설정': 'Settings', '후원': 'Support',
     '표시 언어': 'Display language', '언어 설정': 'Language settings',
     '버전 확인': 'Version check', '최신 버전 확인': 'Check for updates',
@@ -63,9 +63,9 @@ ENGLISH = {
     '기기 키 가져오기…': 'Import connection key…',
     '기기 키를 가져와 연결하세요': 'Import a connection key to connect',
     '기기 키와 권한은 설정에서 관리할 수 있습니다.': 'Manage your connection key and permissions in Settings.',
-    '기기 키와 서버 연결 상태를 확인해 주세요.\n연결 설정과 로그는 설정 탭에서 볼 수 있습니다.':
-        'Check your connection key and server status.\nConnection settings and logs are in Settings.',
-    '다시 시작': 'Restart', '다시 연결': 'Reconnect', '로그 열기': 'Open log',
+    '기기 키와 서버 연결 상태를 확인해 주세요.\n연결 설정은 설정 탭에서 볼 수 있습니다.':
+        'Check your connection key and server status.\nConnection settings are in Settings.',
+    '다시 시작': 'Restart', '다시 연결': 'Reconnect',
     '로그인할 때 MacLink 시작': 'Start MacLink at login', '로그인 시 실행': 'Start at login',
     '미리보기': 'Preview', '서버 연결': 'Server connection',
     '서버에 연결되어 있습니다.\n웹에서 이 Mac을 선택해 연결을 요청하세요.':
@@ -89,7 +89,7 @@ ENGLISH = {
     '시작 중': 'Starting', '연결 중': 'Connecting', '서버 연결됨': 'Connected to server',
     '재연결 중': 'Reconnecting', '중지 중': 'Stopping', '오류': 'Error',
     '기기 키 취소됨 — 새 키 가져오기': 'Connection key revoked — import a new key',
-    '오류 — 로그 확인': 'Error — check the log', '시작 실패 — 로그 확인': 'Could not start — check the log',
+    '오류 — 다시 시작 필요': 'Error — restart needed', '시작 실패': 'Could not start',
     '없음': 'None', '준비 중': 'Preparing',
     '접속 중': 'Connected', '일시 중지': 'Paused', '화면 보기': 'View only', '원격 제어': 'Remote control',
     '화면 기록 설정…': 'Screen Recording settings…', '기기 제어 설정…': 'Accessibility settings…',
@@ -99,7 +99,7 @@ ENGLISH = {
         'Support payments are not available yet. Your encouragement is sincerely appreciated.',
     '껌 던져주기': 'Send some gum', '따뜻한 커피 한 잔 후원하기': 'Buy a warm cup of coffee',
     '한 끼 대접하기': 'Buy a meal',
-    '커넥터를 시작하지 못했습니다. 로그를 확인해 주세요.': 'Could not start the connector. Check the log.',
+    '커넥터를 시작하지 못했습니다. 다시 시도해 주세요.': 'Could not start the connector. Try again.',
     '커넥터를 시작할 수 없습니다': 'Could not start the connector',
     '기기 키를 가져올 수 없습니다': 'Could not import the connection key',
     '읽을 수 있는 MacLink JSON 파일을 선택하세요.': 'Select a readable MacLink JSON file.',
@@ -107,7 +107,7 @@ ENGLISH = {
     '이 기기 키를 사용하시겠습니까?': 'Use this connection key?',
     '웹사이트: {site}\n기기: {name}\n\n이 웹사이트에서 본인의 Google 계정에 등록한 기기인지 확인하세요. 같은 계정으로 로그인한 컴퓨터의 내 기기에서 연결할 수 있습니다. 기존 키가 있으면 교체되며 현재 원격 세션은 종료됩니다.':
         'Website: {site}\nDevice: {name}\n\nConfirm this device is registered to your Google account on this website. Sign in with the same account on another computer and connect from My Devices. Any existing key will be replaced and the current remote session will end.',
-    '연결 로그를 확인해 주세요.': 'Check the connection log.',
+    '잠시 후 다시 시도해 주세요.': 'Try again in a moment.',
     '로그인 실행 설정 실패': 'Could not change login startup',
     '로그인 항목을 변경하지 못했습니다. 시스템 설정 → 일반 → 로그인 항목을 확인하세요.':
         'Could not change login items. Check System Settings → General → Login Items.',

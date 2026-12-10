@@ -13,7 +13,7 @@ from pathlib import Path
 
 from localization import LANGUAGES, current_language, set_language, tr
 
-from app_runtime import (APP_ROOT, CONFIG_PATH, LOG_PATH, STATUS_PATH, VERSION, WEBSITE_URL,
+from app_runtime import (APP_ROOT, CONFIG_PATH, STATUS_PATH, VERSION, WEBSITE_URL,
                          InstanceLock, StatusPublisher, WorkerController,
                          atomic_json, load_config, login_enabled, read_status,
                          save_imported_config, set_login_enabled, worker_running)
@@ -38,7 +38,6 @@ _MENU_ITEMS = (
     (None, None, None),
     ('screenPane', '화면 기록 설정…', 'openScreen:'),
     ('inputPane', '기기 제어 설정…', 'openInput:'),
-    ('log', '로그 열기', 'openLog:'),
     (None, None, None),
     ('quit', 'MacLink 종료', 'quitApp:'),
 )
@@ -77,7 +76,6 @@ def run_worker(config_path):
         return 0
     except BaseException as error:
         # No exception strings: some third-party exceptions contain URLs/credentials.
-        print('MacLink worker stopped: ' + type(error).__name__, flush=True)
         try:
             StatusPublisher(Path(config_path).parent / 'status.json').publish(
                 connection='error', session='idle', error='startup')
@@ -146,7 +144,7 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
                     self.config = load_config()
                     self.controller.start()
                 except Exception as error:
-                    self.lastError = str(error) if isinstance(error, (ValueError, RuntimeError)) else '커넥터를 시작하지 못했습니다. 로그를 확인해 주세요.'
+                    self.lastError = str(error) if isinstance(error, (ValueError, RuntimeError)) else '커넥터를 시작하지 못했습니다. 다시 시도해 주세요.'
             if not self.preview and self.config is None:
                 try:
                     self.enrollment.start(resume_only=True)
@@ -283,7 +281,7 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
                     self.lastError = None
             except Exception:
                 self.pendingConfig = None
-                self.lastError = '커넥터를 시작하지 못했습니다. 로그를 확인해 주세요.'
+                self.lastError = '커넥터를 시작하지 못했습니다. 다시 시도해 주세요.'
             if self.quitting:
                 if self.controller.process is None:
                     A.NSApp.replyToApplicationShouldTerminate_(True)
@@ -314,9 +312,9 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
             elif self.revoked:
                 connection = '기기 연결 해제됨 — 다시 연결'
             elif self.controller.last_exit not in (None, 0):
-                connection = '오류 — 로그 확인'
+                connection = '오류 — 다시 시작 필요'
             if self.lastError:
-                connection = '시작 실패 — 로그 확인'
+                connection = '시작 실패'
             if not running:
                 status = None
             session = {'idle': '없음', 'approved': '준비 중', 'active': '접속 중', 'paused': '일시 중지'}.get(status['session'] if status else 'idle', '없음')
@@ -331,7 +329,6 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
             self.items['site'].setEnabled_(True)
             self.items['account'].setEnabled_(not self.quitting and not external and (not busy or bool(enrollment.get('verification_url'))))
             self.items['login'].setState_(A.NSControlStateValueOn if login_enabled() else A.NSControlStateValueOff)
-            self.items['log'].setEnabled_(LOG_PATH.exists())
             self.statusItem.button().setTitle_('ML ●' if status and status['session'] == 'active' else 'ML')
             self.renderPresentation({
                 'connection': connection,
@@ -370,7 +367,7 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
                 self.enrollmentOpened = None
             except Exception:
                 self.enrollmentError = True
-                self.alert('기기를 연결할 수 없습니다', '등록 정보를 안전하게 저장하지 못했습니다. 로그나 기기 키를 공유하지 말고 다시 시도해 주세요.')
+                self.alert('기기를 연결할 수 없습니다', '등록 정보를 안전하게 저장하지 못했습니다. 기기 키를 공유하지 말고 다시 시도해 주세요.')
             self.showPanel_(None)
             self.refresh_(None)
 
@@ -424,7 +421,7 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
                 self.controller.start()
                 self.lastError = None
             except Exception as error:
-                self.alert('커넥터를 시작할 수 없습니다', str(error) if isinstance(error, (RuntimeError, ValueError)) else '연결 로그를 확인해 주세요.')
+                self.alert('커넥터를 시작할 수 없습니다', str(error) if isinstance(error, (RuntimeError, ValueError)) else '잠시 후 다시 시도해 주세요.')
             self.refresh_(None)
 
         def stopWorker_(self, sender):
@@ -460,11 +457,6 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
             AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt: True})
             A.NSWorkspace.sharedWorkspace().openURL_(F.NSURL.URLWithString_('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'))
 
-        def openLog_(self, sender):
-            if self.preview:
-                return
-            A.NSWorkspace.sharedWorkspace().openURL_(F.NSURL.fileURLWithPath_(str(LOG_PATH)))
-
         def quitApp_(self, sender):
             A.NSApp.terminate_(None)
 
@@ -485,7 +477,7 @@ def run_app(register_only=False, show_panel=False, preview_ui=False):
     if register_only:
         selectors = ('applicationDidFinishLaunching:', 'refresh:', 'importKey:', 'startWorker:',
                      'stopWorker:', 'restartWorker:', 'toggleLogin:', 'openSite:', 'openScreen:',
-                     'openInput:', 'openLog:', 'quitApp:', 'applicationShouldTerminate:',
+                     'openInput:', 'quitApp:', 'applicationShouldTerminate:',
                      'applicationWillTerminate:', 'statusClicked:', 'showPanel:', 'panelTab:',
                      'supportDonation:', 'changeLanguage:', 'openGitHub:', 'checkVersion:',
                      'connectGoogle:', 'cancelEnrollment:',

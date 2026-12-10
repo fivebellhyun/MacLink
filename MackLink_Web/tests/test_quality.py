@@ -5,7 +5,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'connector'))
 from PIL import Image
 from quality import PROFILES, QualitySettings, prepare_capture
-from media import DesktopVideoTrack
+from media import DesktopVideoTrack, ScreenImage, screen_frame
 import media as media_module
 
 class QualityTests(unittest.TestCase):
@@ -73,6 +73,42 @@ class QualityTests(unittest.TestCase):
      self.assertAlmostEqual(delays[1],1/60-.008)
      self.assertEqual(delays[2],0)
      self.assertTrue(all(b.pts>a.pts for a,b in zip(frames,frames[1:])))
+    finally:track.stop()
+  asyncio.run(run())
+ def test_raw_screen_is_converted_once_with_scaling_and_padded_rows(self):
+  orange=b'\x10\x80\xf0\xff'
+  frame=screen_frame(ScreenImage(orange*3000*20,3000,20,3000*4),PROFILES['balanced'].size)
+  self.assertEqual((frame.width,frame.height,frame.format.name),(1600,11,'yuv420p'))
+  r,g,b=frame.to_image().getpixel((800,5));self.assertTrue(r>220 and 100<g<150 and b<40)
+  # Source rows may carry padding after the visible pixels; it must not shift the image.
+  padded=(b'\x00\x00\xff\xff'*6+b'\x00'*12)*4
+  small=screen_frame(ScreenImage(padded,6,4,6*4+12))
+  self.assertEqual((small.width,small.height),(6,4))
+  image=small.to_image()
+  for x,y in ((0,0),(5,0),(0,3),(5,3)):
+   r,g,b=image.getpixel((x,y));self.assertTrue(r>220 and g<40 and b<40)
+ def test_unchanged_screen_is_skipped_until_it_changes_keepalive_or_pause(self):
+  async def run():
+   now=[0.0];captures=[];real_loop=asyncio.get_running_loop()
+   screens=[b'\x00',b'\x00',b'\x00',b'\xff']
+   def capture():
+    captures.append(now[0])
+    return ScreenImage((screens.pop(0) if screens else b'\xff')*64,4,4,16)
+   async def sleep(delay):now[0]+=delay
+   def execute(executor,callback):
+    future=real_loop.create_future();future.set_result(callback());return future
+   fake_asyncio=SimpleNamespace(sleep=sleep,get_running_loop=lambda:SimpleNamespace(run_in_executor=execute),CancelledError=asyncio.CancelledError,Event=asyncio.Event)
+   with patch.object(media_module,'time',SimpleNamespace(monotonic=lambda:now[0])),patch.object(media_module,'asyncio',fake_asyncio):
+    track=DesktopVideoTrack(capture,None,10,keepalive=1)
+    try:
+     first=await track.recv();self.assertEqual((first.pts,len(captures)),(0,1))
+     changed=await track.recv();self.assertEqual(len(captures),4)
+     self.assertAlmostEqual(changed.pts/90000,.3,places=3)
+     # A static screen is resent once per keepalive, not once per frame.
+     kept=await track.recv();self.assertGreaterEqual(kept.pts/90000,1.29);self.assertLessEqual(kept.pts/90000,1.41)
+     self.assertLessEqual(len(captures),15)
+     track.pause();track.resume();count=len(captures)
+     resumed=await track.recv();self.assertEqual(len(captures),count+1);self.assertGreater(resumed.pts,kept.pts)
     finally:track.stop()
   asyncio.run(run())
  def test_only_current_encoder_receives_quality_changes(self):
