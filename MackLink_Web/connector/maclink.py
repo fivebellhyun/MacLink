@@ -2,12 +2,12 @@
 """MacLink Connector. User-visible, permission-gated remote desktop host.
 No inbound listener. No shell commands are accepted from remote peers.
 """
-import argparse, asyncio, concurrent.futures, contextlib, datetime, json, os, platform, signal, ssl, subprocess, sys, time
+import argparse, asyncio, concurrent.futures, contextlib, json, os, signal, ssl, subprocess, sys, time
 from pathlib import Path
-from fractions import Fraction
 from protocol import KEYS, valid
-from quality import QualitySettings, prepare_capture
+from quality import QualitySettings
 from permission_monitor import PermissionMonitor
+from native_memory import native_pool
 from app_runtime import VERSION, InstanceLock, StatusPublisher, load_config
 
 def agent_request(client, action, url, **kwargs):
@@ -49,12 +49,6 @@ class SessionAuthorization:
 class AgentResponseError(RuntimeError):
  def __init__(self,status,message):
   super().__init__(message);self.status=status
-
-def log_event(event,**fields):
- """Only caller-selected status labels and numbers; never exception text or URLs."""
- stamp=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
- details=' '.join(str(key)+'='+str(value) for key,value in fields.items())
- print('['+stamp+'] '+event+(' '+details if details else ''),flush=True)
 
 async def close_attachment(state,authorization,controller,quality,expected=None,retire=None):
  """Detach before awaiting a peer close, so late teardown cannot clear its replacement."""
@@ -99,6 +93,9 @@ class MacInput:
   if action!='move':q.CGEventSetIntegerValueField(ev,q.kCGMouseEventClickState,self.click_count)
   q.CGEventPost(q.kCGHIDEventTap,ev)
  def release(self):
+  if not self.keys and not self.buttons:return
+  with native_pool():self._release()
+ def _release(self):
   for code in list(self.keys):self.key(code,False)
   q=self.q;point=q.CGEventGetLocation(q.CGEventCreate(None));b=self.bounds()
   for button in list(self.buttons):self.pointer({'action':'up','button':button,'x':max(0,min(1,(point.x-b.origin.x)/max(1,b.size.width-1))),'y':max(0,min(1,(point.y-b.origin.y)/max(1,b.size.height-1)))})
@@ -130,8 +127,7 @@ async def main(config_path,status_path=None):
  import Quartz as Q
  import ApplicationServices as AX
  import aiohttp, certifi, mss
- from PIL import Image
- from media import DesktopVideoTrack,SystemAudioTrack
+ from media import DesktopVideoTrack,SystemAudioTrack,ScreenImage
  from system_audio import available as system_audio_available
  from pcm_audio import CHANNEL_LABEL,SystemPCMSender,install_audio_encoding
  from aiortc import RTCPeerConnection,RTCSessionDescription,RTCConfiguration,RTCIceServer,RTCRtpSender
@@ -144,17 +140,20 @@ async def main(config_path,status_path=None):
  os.chmod(config_path,0o600)
  lock=InstanceLock(Path(config_path).parent/'agent.lock')
  if not lock.acquire():raise SystemExit('MacLink is already running. Stop the existing Terminal or autostart connector first.')
- print('\nMacLink Connector '+VERSION+'\nDevice: '+str(config.get('name','MacBook'))+'\nStop: use the MacLink menu or press Ctrl+C in this Terminal window\n',flush=True)
  if not Q.CGPreflightScreenCaptureAccess():Q.CGRequestScreenCaptureAccess()
  if not AX.AXIsProcessTrusted():AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt:True})
- permissions=PermissionMonitor(Q.CGPreflightScreenCaptureAccess,AX.AXIsProcessTrusted,active=False)
+ # Idle snapshots only feed status reports and never authorize a session, so check less often.
+ permissions=PermissionMonitor(Q.CGPreflightScreenCaptureAccess,AX.AXIsProcessTrusted,idle_interval=2,idle_max_age=5,active=False)
  permissions.refresh();permissions.start()
  quality=QualitySettings();controller=MacInput(Q,AX);loop=asyncio.get_running_loop();executor=concurrent.futures.ThreadPoolExecutor(max_workers=1);capture_state={}
  def capture():
   if not Q.CGPreflightScreenCaptureAccess():raise RuntimeError('Screen Recording permission is required. Grant permission, then restart the connector.')
   if 'mss' not in capture_state:capture_state['mss']=mss.mss()
   bounds=controller.bounds();region={'left':int(bounds.origin.x),'top':int(bounds.origin.y),'width':int(bounds.size.width),'height':int(bounds.size.height)}
-  shot=capture_state['mss'].grab(region);im=Image.frombytes('RGB',shot.size,shot.bgra,'raw','BGRX');return prepare_capture(im,quality.profile)
+  shot=capture_state['mss'].grab(region);width,height=shot.size
+  return ScreenImage(shot.raw,width,height,width*4)
+ def probe_capture():
+  with native_pool():capture()
  audio_supported=system_audio_available()
  state={'session':None,'pc':None,'ready':False,'setting':None,'channel':None,'track':None,'audio':None,'pcm':None,'audio_available':False,'audio_error':None,'owner':None,'paused':False,'encoding':None}
  authorization=SessionAuthorization();notices=set();notice_keys=set();retirements=set();stopping=asyncio.Event()
@@ -176,7 +175,7 @@ async def main(config_path,status_path=None):
    try:publisher.publish(connection=status_connection,error=status_error,session=label,
                          mode=s.get('mode') if s else None,screen=screen,
                          accessibility=accessible)
-   except (OSError,ValueError):log_event('Local status update failed')
+   except (OSError,ValueError):pass
  report()
 
  for sig in (signal.SIGINT,signal.SIGTERM):loop.add_signal_handler(sig,stopping.set)
@@ -209,14 +208,13 @@ async def main(config_path,status_path=None):
     if state['track']:state['track'].pause()
     if state['audio']:state['audio'].pause()
     if state['pcm']:state['pcm'].pause()
-    log_event('Local permission check pending; peer retained' if reason=='permission' else 'Authorization paused; peer retained',generation=state['session'].get('generation',0));report()
+    report()
   def resume_local():
    session=state['session']
    if session and state['paused'] and current(state['owner'],session,state['pc']) and authorization.allows(session) and permissions.allows(session['mode']=='control'):
     state['paused']=False
     if state['track']:state['track'].resume()
     if state['audio']:state['audio'].resume()
-    log_event('Authorization and local permissions restored; existing peer resumed',generation=session.get('generation',0))
   async def active_permissions(session):
    while True:
     permissions.set_active(True)
@@ -227,7 +225,7 @@ async def main(config_path,status_path=None):
    async def close_peer():
     try:await pc.close()
     except asyncio.CancelledError:raise
-    except Exception as error:log_event('Retired peer cleanup failed',error=type(error).__name__)
+    except Exception:pass
    task=asyncio.create_task(close_peer());retirements.add(task);task.add_done_callback(retirements.discard)
   async def close_local(expected=None):
    await close_attachment(state,authorization,controller,quality,expected,retire_peer)
@@ -240,7 +238,7 @@ async def main(config_path,status_path=None):
    async def send_notice():
     try:await api(action,{'session':session['id'],'generation':session.get('generation',0),**body})
     except asyncio.CancelledError:raise
-    except Exception as error:log_event('Server notification failed',action=action,error=type(error).__name__,status=getattr(error,'status',0))
+    except Exception:pass
     finally:notice_keys.discard(key)
    task=asyncio.create_task(send_notice());notices.add(task);task.add_done_callback(notices.discard)
   async def setup(s,owner):
@@ -249,7 +247,7 @@ async def main(config_path,status_path=None):
     if not Q.CGPreflightScreenCaptureAccess():raise PermissionError('Screen Recording permission is not enabled on the MacBook.')
     if s['mode']=='control' and not AX.AXIsProcessTrusted():raise PermissionError('Accessibility permission is not enabled on the MacBook.')
     quality.select(s.get('quality','balanced'))
-    await loop.run_in_executor(executor,capture)
+    await loop.run_in_executor(executor,probe_capture)
     if not current(owner,s):return
     pc=RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer(urls='stun:stun.cloudflare.com:3478')]))
     state['pc']=pc;controller.seq=0;controller.last_packet=time.monotonic()
@@ -277,7 +275,9 @@ async def main(config_path,status_path=None):
        if event.get('type')=='ping':controller.last_packet=time.monotonic();channel.send(json.dumps({'type':'pong','t':event.get('t',0)}))
        # Never substitute the shared snapshot for an actual input operation's
        # live screen/accessibility checks. Pings require no native API call.
-       elif valid(event) and Q.CGPreflightScreenCaptureAccess():controller.accept(event,s['mode']=='control')
+       elif valid(event):
+        with native_pool():
+         if Q.CGPreflightScreenCaptureAccess():controller.accept(event,s['mode']=='control')
       except Exception:
        if current(owner,s,pc):controller.release()
      @channel.on('close')
@@ -286,11 +286,10 @@ async def main(config_path,status_path=None):
     @pc.on('connectionstatechange')
     async def connection_changed():
      if current(owner,s,pc):
-      log_event('WebRTC state',state=pc.connectionState,generation=s.get('generation',0))
       if pc.connectionState in ('failed','disconnected','closed'):controller.release();pcm.pause()
     await pc.setRemoteDescription(RTCSessionDescription(sdp=s['offer'],type='offer'))
     if not current(owner,s,pc):return
-    track=DesktopVideoTrack(capture,executor,quality.profile.fps,gate=lambda:permitted(owner,s,pc))
+    track=DesktopVideoTrack(capture,executor,quality.profile.fps,gate=lambda:permitted(owner,s,pc),max_width=lambda:quality.profile.size)
     state['track']=track;sender=pc.addTrack(track)
     transceiver=next(item for item in pc.getTransceivers() if item.sender is sender)
     transceiver.setCodecPreferences(sorted(RTCRtpSender.getCapabilities('video').codecs,key=lambda codec:codec.mimeType.lower()!='video/vp8'))
@@ -299,24 +298,21 @@ async def main(config_path,status_path=None):
      if current(owner,s,pc):
       state['audio_available']=available;state['audio_error']=error
       if not available:pcm.pause()
-      log_event('System audio status',available=available,error=error or 'none')
     audio=SystemAudioTrack(gate=lambda:permitted(owner,s,pc),status=audio_status,pcm=pcm.send,pcm_demand=pcm.wants_frames)
     pcm.audio_state=audio.set_enabled
     state['audio']=audio;audio_sender=pc.addTrack(audio)
     audio_transceiver=next(item for item in pc.getTransceivers() if item.sender is audio_sender)
     audio_transceiver.setCodecPreferences([codec for codec in RTCRtpSender.getCapabilities('audio').codecs if codec.mimeType.lower()=='audio/opus'])
     try:install_audio_encoding(audio_sender)
-    except Exception as error:log_event('Audio quality tuning unavailable; using default Opus',error=type(error).__name__)
+    except Exception:pass
     await pc.setLocalDescription(await pc.createAnswer())
     if not current(owner,s,pc):return
     await api('answer',{'session':s['id'],'generation':s.get('generation',0),'answer':pc.localDescription.sdp})
     if not current(owner,s,pc):return
     state['ready']=True
-    log_event('Connection prepared; waiting for authorization',generation=s.get('generation',0))
    except asyncio.CancelledError:raise
    except Exception as error:
     if current(owner,s):
-     log_event('Screen setup failed',error=type(error).__name__,status=getattr(error,'status',0),generation=s.get('generation',0))
      notify('end' if isinstance(error,PermissionError) else 'recover',s,**({'reason':'Screen Recording or Accessibility permission is not enabled on the MacBook.'} if isinstance(error,PermissionError) else {}))
      await close_local(owner)
    finally:
@@ -324,7 +320,7 @@ async def main(config_path,status_path=None):
     if pc is not None and (pc is not state['pc'] or owner is not state['owner']):
      retire_peer(pc)
   async def poll():
-   connected=False;failures=0
+   failures=0
    while not stopping.is_set():
     poll_started=time.monotonic()
     try:
@@ -339,7 +335,7 @@ async def main(config_path,status_path=None):
            'audioError':'permission' if not screen else state['audio_error'] if audio_supported else 'unavailable'}
      if state['session'] and (not screen or (state['session']['mode']=='control' and not accessibility)):
       old_session=state['session'];notify('end',old_session,reason='Screen Recording or Accessibility permission was revoked on the MacBook.')
-      await close_local();log_event('Local permission revoked; connection closed')
+      await close_local()
      if state['ready'] and state['session'] and state['encoding'] and state['encoding'].applied_profile==quality.name:info['quality']={'session':state['session']['id'],'generation':state['session'].get('generation',0),'profile':quality.name}
      poll_started=time.monotonic()
      data=await api('poll',{'info':info});s=data.get('session')
@@ -347,7 +343,6 @@ async def main(config_path,status_path=None):
      # successful response arrives before the quarter-second watchdog tick.
      if state['session'] and not authorization.allows(state['session']):pause_local()
      authorization.confirm(s);failures=0
-     if not connected:log_event('Connected to the server');connected=True
      if s and s['status'] in ('approved','active'):
       # Activating the faster watcher invalidates idle grants. Wait for its
       # first result rather than rejecting a newly approved session as revoked.
@@ -363,7 +358,7 @@ async def main(config_path,status_path=None):
      if not s:
       permissions.set_active(False)
       if state['session'] or state['pc']:
-       await close_local();log_event('Connection ended; waiting for a new connection')
+       await close_local()
      elif s['status']=='approved' and not state['pc'] and (state['setting'] is None or state['setting'].done()):
       owner=object();state.update(owner=owner,session=s,paused=False)
       state['setting']=asyncio.create_task(setup(s,owner))
@@ -377,10 +372,8 @@ async def main(config_path,status_path=None):
      report(connection='online',error='none',session=s,update_session=True)
     except asyncio.CancelledError:raise
     except Exception as error:
-     connected=False
      transient=isinstance(error,(aiohttp.ClientError,asyncio.TimeoutError,ConnectionError)) or getattr(error,'status',0)==429 or getattr(error,'status',0)>=500
      failures=failures+1 if transient else 0
-     log_event('Status poll failed',error=type(error).__name__,status=getattr(error,'status',0),failures=failures)
      report(connection='error' if getattr(error,'status',0) in (401,403) else 'reconnecting',error='revoked' if getattr(error,'status',0) in (401,403) else 'network')
     delay=poll_delay(failures)
     await asyncio.sleep(remaining_poll_delay(delay,poll_started,time.monotonic()))
@@ -392,18 +385,16 @@ async def main(config_path,status_path=None):
      permission=permissions.decision(session['mode']=='control')
      if permission is False:
       notify('end',session,reason='Screen Recording or Accessibility permission was revoked on the MacBook.')
-      await close_local();log_event('Local permission revoked; connection closed')
+      await close_local()
      elif not authorization.allows(session):
       pause_local()
       if not authorization.retain(session):
-       await close_local();log_event('Authorization recovery timed out; peer closed')
+       await close_local()
      elif permission is None:pause_local('permission')
      else:resume_local()
     report()
     await asyncio.sleep(0.25)
   tasks=[asyncio.create_task(poll()),asyncio.create_task(watchdog())]
-  screen,accessible=permissions.snapshot()
-  log_event('Connecting to the server',screen=screen,input=accessible)
   try:await stopping.wait()
   finally:
    old_session=state['session'];authorization.revoke();controller.release()
@@ -418,7 +409,7 @@ async def main(config_path,status_path=None):
     with contextlib.suppress(asyncio.TimeoutError):await asyncio.wait_for(asyncio.gather(*list(retirements),return_exceptions=True),5)
    if old_session:
     with contextlib.suppress(Exception):await api('recover',{'session':old_session['id'],'generation':old_session.get('generation',0)})
-   caffeinate.terminate();executor.shutdown(wait=False,cancel_futures=True);log_event('MacLink stopped; all input keys released')
+   caffeinate.terminate();executor.shutdown(wait=False,cancel_futures=True)
    report(connection='error' if status_error=='revoked' else 'stopped',session=None,update_session=True)
    permissions.stop()
    lock.release()

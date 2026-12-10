@@ -18,12 +18,13 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = '1.4.1'
+VERSION = '1.4.2'
 WEBSITE_URL = 'https://www.maclink.cloud'
 APP_ROOT = Path.home() / 'Library/Application Support/MacLink'
 CONFIG_PATH = APP_ROOT / 'config.json'
 STATUS_PATH = APP_ROOT / 'status.json'
-LOG_PATH = APP_ROOT / 'connector.log'
+# Older versions wrote a connector log here; it is deleted when the connector starts.
+LEGACY_LOG_PATH = APP_ROOT / 'connector.log'
 LOGIN_PATH = Path.home() / 'Library/LaunchAgents/com.maclink.connector.plist'
 MAX_CONFIG_BYTES = 32 * 1024
 MAX_STATUS_BYTES = 4096
@@ -208,6 +209,15 @@ def worker_command(config: Path, executable=None, frozen=None, script=None) -> l
     return command + ['--worker', '--config', str(config)]
 
 
+def remove_legacy_log(path: Path = LEGACY_LOG_PATH):
+    """Delete the log file earlier versions kept growing; never follow a link."""
+    try:
+        if Path(path).is_symlink() or Path(path).is_file():
+            Path(path).unlink()
+    except OSError:
+        pass
+
+
 class WorkerController:
     """Own only the child we spawned; never signal a PID read from disk."""
     def __init__(self, config=CONFIG_PATH, popen=subprocess.Popen, clock=time.monotonic):
@@ -215,7 +225,6 @@ class WorkerController:
         self.process = None
         self.stop_deadline = None
         self.restart_pending = False
-        self.log_stream = None
         self.last_exit = None
         self.last_pid = None
 
@@ -227,17 +236,10 @@ class WorkerController:
         load_config(self.config)
         if worker_running(self.config.parent):
             raise RuntimeError('Another MacLink connector is running. Stop the old Terminal or login connector first.')
-        private_directory(LOG_PATH.parent)
-        fd = os.open(LOG_PATH, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        os.fchmod(fd, 0o600)
-        self.log_stream = os.fdopen(fd, 'ab', buffering=0)
-        try:
-            self.process = self.popen(worker_command(self.config), stdin=subprocess.DEVNULL,
-                                      stdout=self.log_stream, stderr=self.log_stream, close_fds=True)
-        except BaseException:
-            self.log_stream.close()
-            self.log_stream = None
-            raise
+        remove_legacy_log(self.config.parent / LEGACY_LOG_PATH.name)
+        # The connector keeps no log: its output is discarded.
+        self.process = self.popen(worker_command(self.config), stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         self.stop_deadline, self.last_exit, self.last_pid = None, None, self.process.pid
         return True
 
@@ -264,9 +266,6 @@ class WorkerController:
         self.last_exit = 0 if self.stop_deadline is not None else code
         self.process = None
         self.stop_deadline = None
-        if self.log_stream:
-            self.log_stream.close()
-            self.log_stream = None
         if self.restart_pending:
             self.restart_pending = False
             self.start()

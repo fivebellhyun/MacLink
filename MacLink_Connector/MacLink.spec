@@ -21,7 +21,7 @@ a = Analysis(
     datas=data,
     hiddenimports=collect_submodules('aiortc') + collect_submodules('av') + [
         'AppKit', 'Foundation', 'Quartz', 'ApplicationServices', 'mss.darwin',
-        'PIL.Image', 'aiohttp', 'certifi', 'ScreenCaptureKit', 'CoreMedia', 'enrollment',
+        'PIL.Image', 'aiohttp', 'certifi', 'ScreenCaptureKit', 'CoreMedia', 'enrollment', 'native_memory', 'objc',
     ],
     hookspath=[], hooksconfig={}, runtime_hooks=[], excludes=['tkinter'],
     noarchive=False,

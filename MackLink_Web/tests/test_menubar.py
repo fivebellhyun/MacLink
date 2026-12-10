@@ -209,6 +209,30 @@ class LifecycleTests(unittest.TestCase):
                 popen.assert_not_called()
             lock.release()
 
+    def test_worker_output_is_discarded_and_old_log_is_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / 'config.json'
+            runtime.atomic_json(path, config())
+            log = root / 'connector.log'
+            log.write_bytes(b'old connector output')
+            calls = []
+            def popen(command, **options):
+                calls.append(options)
+                return FakeProcess()
+            worker = runtime.WorkerController(path, popen=popen)
+            self.assertTrue(worker.start())
+            self.assertEqual((calls[0]['stdout'], calls[0]['stderr']), (subprocess.DEVNULL, subprocess.DEVNULL))
+            self.assertFalse(log.exists())
+            # A planted link is removed without touching its target.
+            outside = root / 'outside.txt'
+            outside.write_text('keep')
+            log.symlink_to(outside)
+            runtime.remove_legacy_log(log)
+            self.assertFalse(log.is_symlink())
+            self.assertEqual(outside.read_text(), 'keep')
+            runtime.remove_legacy_log(log)
+
 
 class LoginTests(unittest.TestCase):
     def test_login_opens_bundle_once_and_does_not_resurrect_explicit_quit(self):

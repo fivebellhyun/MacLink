@@ -10,13 +10,12 @@ if sys.argv[1]=='disable':
  print('MacLink autostart is disabled. Stop any manually started connector in its Terminal window separately.')
 else:
  if not (root/'config.json').exists():raise SystemExit('First, run Start-MacLink.command to configure MacLink and grant macOS permissions.')
- print('MacLink will start automatically after you log in to macOS. Logs are saved in the MacLink folder.')
+ print('MacLink will start automatically after you log in to macOS.')
  print('If a connector is running manually, stop it with Ctrl+C in its Terminal window before continuing.')
  if '--yes' not in sys.argv and input('Enable autostart? [y/N] ').strip().lower()!='y':raise SystemExit('Canceled.')
  plist.parent.mkdir(parents=True,exist_ok=True)
- log=root/'connector.log'
- log.touch(mode=0o600,exist_ok=True)
- payload={'Label':'com.maclink.connector','ProgramArguments':[str(root/'venv/bin/python'),str(root/'maclink.py'),'--config',str(root/'config.json')],'WorkingDirectory':str(root),'RunAtLoad':True,'KeepAlive':{'SuccessfulExit':False},'ThrottleInterval':30,'ProcessType':'Interactive','StandardOutPath':str(log),'StandardErrorPath':str(log)}
+ (root/'connector.log').unlink(missing_ok=True)
+ payload={'Label':'com.maclink.connector','ProgramArguments':[str(root/'venv/bin/python'),str(root/'maclink.py'),'--config',str(root/'config.json')],'WorkingDirectory':str(root),'RunAtLoad':True,'KeepAlive':{'SuccessfulExit':False},'ThrottleInterval':30,'ProcessType':'Interactive'}
  with plist.open('wb') as f:plistlib.dump(payload,f)
  os.chmod(plist,0o600)
  subprocess.run(['launchctl','bootout',domain,str(plist)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

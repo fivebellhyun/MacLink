@@ -6,7 +6,7 @@ Access your Mac from anywhere with the same Google account.
 
 Install the Connector on your Mac and register it to your Google account. Sign in to the same account on another computer and choose **My devices → Connect** to receive the screen and system sound and control the mouse and keyboard. Manage the host connection from the macOS menu bar app.
 
-**Connector 1.4.1** · **English** / [한국어](README.ko.md)
+**Connector 1.4.2** · **English** / [한국어](README.ko.md)
 
 [Website](https://www.maclink.cloud/) · [Download Connector](https://www.maclink.cloud/api/downloads/MacLink-Connector-arm64.dmg) · [Releases](https://github.com/fivebellhyun/MacLink/releases) · [License](LICENSE.md) · [Privacy Policy](https://www.maclink.cloud/privacy) · [Terms of Service](https://www.maclink.cloud/terms)
 
@@ -44,7 +44,7 @@ Manage the connection from the MacLink icon in the macOS menu bar.
 | Tab | What you can do |
 | --- | --- |
 | Home | Check server connection, session status, Screen Recording and Device control permissions; reconnect or stop the Connector. |
-| Settings | Connect with Google, open logs, start or restart the Connector, enable launch at login, open macOS permission settings, and select a language. Manual key import remains available for development. |
+| Settings | Connect with Google, start or restart the Connector, enable launch at login, open macOS permission settings, and select a language. Manual key import remains available for development. |
 
 **Device control** in MacLink corresponds to the macOS **Device Control & Data Access** permission. Depending on the macOS version, Screen Recording appears as **Screen & System Audio Recording**.
 
@@ -165,10 +165,10 @@ The Connector itself currently uses STUN rather than native TURN. Browser-side T
 | Device ownership | Google subject identifiers and device ownership are checked. Access requires a valid login session for the same account. Device and session secrets are stored as hashes. |
 | Login-session binding | Remote sessions are bound to the Google login that initiated them. A session token alone does not grant access; signing out or login expiry ends authorization. |
 | Access scope | The server and Connector enforce view-only and control permissions. Native input also requires macOS Accessibility permission. |
-| Authorization refresh | Connector 1.4.1 normally polls every four seconds. After 17 seconds without fresh authorization, it pauses screen/system-sound transmission and input. The existing peer can be retained for up to 30 seconds from the last confirmation. |
+| Authorization refresh | Connector 1.4.2 normally polls every four seconds. After 17 seconds without fresh authorization, it pauses screen/system-sound transmission and input. The existing peer can be retained for up to 30 seconds from the last confirmation. |
 | Revocation and recovery | Explicit revocation, session or transport generation changes, and loss of macOS permissions close the previous connection. Resuming requires fresh authorization for the current session. |
 | WebRTC | Video, system sound and input use encrypted WebRTC transport. |
-| Local credentials | The automatically configured device key is stored under `~/Library/Application Support/MacLink`; protect it like a password. Remote input text is not written to Connector logs. |
+| Local credentials | The automatically configured device key is stored under `~/Library/Application Support/MacLink`; protect it like a password. The Connector does not write log files, so remote input and screen content are never stored locally. |
 
 Google sign-in does not link an older account merely because its email address matches. To bring a device from an older account into your current Google account, choose **My devices → Import device with existing connection key**, select the key JSON and confirm. Previous remote sessions end, so reconnect from My devices. Devices registered to another Google account cannot be imported. The older account's TURN settings are not copied; configure them again under **Connection settings**.
 
@@ -250,12 +250,12 @@ After changing Connector source, synchronize the distribution copies with `pytho
 
 | Symptom | What to check |
 | --- | --- |
-| Setup in progress or persistently offline | Complete browser approval through **Connect with Google** in the Connector. For an existing registration, check the Connector status and log. |
+| Setup in progress or persistently offline | Complete browser approval through **Connect with Google** in the Connector. For an existing registration, check the Connector status and restart it. |
 | Another Connector is running | Stop the Connector running in an existing Terminal or login service before starting the menu bar app. |
 | Permissions still required after approval | Check the installed MacLink app under macOS Privacy & Security, then quit and reopen it. You may need to remove the old app entry and add the current app again. |
 | Screen works but input does not | Check control authorization and MacLink's Device Control & Data Access permission. Test mouse clicks and keyboard input separately. |
 | Device missing or access denied | Check that you are using the Google account that registered the Mac, sign in again, and confirm that the Connector is online. |
-| Connection repeatedly recovers | Check website/Connector compatibility, inspect the Connector log, and copy the remote viewer's connection diagnostics. |
+| Connection repeatedly recovers | Check website/Connector compatibility, restart the Connector, and copy the remote viewer's connection diagnostics. |
 | Cannot connect after reboot | Unlock FileVault and sign in on the Mac. Check launch at login, power, network and permissions. |
 
 ## Limitations
@@ -266,7 +266,7 @@ MacLink currently supports one primary display and one remote user per Mac. Dedi
 
 Help build MacLink with code, design, translation, documentation improvements and reproducible bug reports.
 
-Before sharing logs or screenshots, remove device keys, session tokens and private screen content. Report security issues privately to the maintainer; do not post valid credentials or attack instructions in public issues.
+Before sharing diagnostics or screenshots, remove device keys, session tokens and private screen content. Report security issues privately to the maintainer; do not post valid credentials or attack instructions in public issues.
 
 ## Community
 
