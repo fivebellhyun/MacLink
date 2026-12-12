@@ -1,6 +1,6 @@
-# MacLink 1.4.2 developer notes
+# MacLink 1.4.3 developer notes
 
-Connector source/local build and published website installer: **1.4.2**. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
+Connector source/local build: **1.4.3**. Published website installer: **1.4.2**. That DMG bundled pyOpenSSL 26.5.1, so browsers stay on "connecting"; replace it with a 1.4.3 DMG built from the pinned requirements. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
 
 Update checks run only when requested. If GitHub has no stable public release, the Connector reads the fixed repository installer manifest and verifies its size and SHA-256 ETag against a HEAD request to the fixed website DMG URL. Unpublished source metadata cannot become an available update by itself. The check does not download or install the DMG, and a local version newer than the public installer displays the actual published version.
 

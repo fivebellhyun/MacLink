@@ -6,7 +6,7 @@ Access your Mac from anywhere with the same Google account.
 
 Install the Connector on your Mac and register it to your Google account. Sign in to the same account on another computer and choose **My devices → Connect** to receive the screen and system sound and control the mouse and keyboard. Manage the host connection from the macOS menu bar app.
 
-**Connector 1.4.2** · **English** / [한국어](README.ko.md)
+**Connector 1.4.3** · **English** / [한국어](README.ko.md)
 
 [Website](https://www.maclink.cloud/) · [Download Connector](https://www.maclink.cloud/api/downloads/MacLink-Connector-arm64.dmg) · [Releases](https://github.com/fivebellhyun/MacLink/releases) · [License](LICENSE.md) · [Privacy Policy](https://www.maclink.cloud/privacy) · [Terms of Service](https://www.maclink.cloud/terms)
 
@@ -165,7 +165,7 @@ The Connector itself currently uses STUN rather than native TURN. Browser-side T
 | Device ownership | Google subject identifiers and device ownership are checked. Access requires a valid login session for the same account. Device and session secrets are stored as hashes. |
 | Login-session binding | Remote sessions are bound to the Google login that initiated them. A session token alone does not grant access; signing out or login expiry ends authorization. |
 | Access scope | The server and Connector enforce view-only and control permissions. Native input also requires macOS Accessibility permission. |
-| Authorization refresh | Connector 1.4.2 normally polls every four seconds. After 17 seconds without fresh authorization, it pauses screen/system-sound transmission and input. The existing peer can be retained for up to 30 seconds from the last confirmation. |
+| Authorization refresh | Connector 1.4.3 normally polls every four seconds. After 17 seconds without fresh authorization, it pauses screen/system-sound transmission and input. The existing peer can be retained for up to 30 seconds from the last confirmation. |
 | Revocation and recovery | Explicit revocation, session or transport generation changes, and loss of macOS permissions close the previous connection. Resuming requires fresh authorization for the current session. |
 | WebRTC | Video, system sound and input use encrypted WebRTC transport. |
 | Local credentials | The automatically configured device key is stored under `~/Library/Application Support/MacLink`; protect it like a password. The Connector does not write log files, so remote input and screen content are never stored locally. |
