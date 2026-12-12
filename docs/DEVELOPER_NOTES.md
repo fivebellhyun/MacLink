@@ -1,6 +1,6 @@
-# MacLink 1.4.2 developer notes
+# MacLink 1.4.3 developer notes
 
-Connector source/local build and published website installer: **1.4.2**. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
+Connector source/local build and published website installer: **1.4.3**. The 1.4.2 DMG bundled pyOpenSSL 26.5.1, so browsers stayed on "connecting"; do not republish it. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
 
 Update checks run only when requested. If GitHub has no stable public release, the Connector reads the fixed repository installer manifest and verifies its size and SHA-256 ETag against a HEAD request to the fixed website DMG URL. Unpublished source metadata cannot become an available update by itself. The check does not download or install the DMG, and a local version newer than the public installer displays the actual published version.
 
@@ -101,11 +101,13 @@ pnpm db:migrate:remote   # apply pending migrations before deploying a schema ch
 pnpm run deploy
 ```
 
-Build the Connector on macOS with a macOS 13-compatible Python 3.11–3.14. The app includes Python. The default build performs a non-connecting executable self-test; use `--no-self-test` when no invocation of the built executable is allowed. Static Mach-O and signature checks still run.
+Build the Connector on macOS with a macOS 13-compatible Python 3.11–3.14. The app includes Python. The default build runs an executable self-test. That test opens a WebRTC data channel between two in-process peers. It configures no ICE servers, so it contacts neither the MacLink service nor anything else outside the Mac. Use `--no-self-test` only when the built executable may not be run, and then do not publish that DMG. Static Mach-O and signature checks still run.
+
+`requirements.txt` pins the WebRTC transport stack (aiortc, pyOpenSSL, cryptography, aioice, pylibsrtp, pyee). With pyOpenSSL 26.5.x, ICE connects but the DTLS handshake never finishes. Change a pin only after the self-test and the real DTLS tests pass: `test_self_test`, `test_pcm_audio` and `test_system_audio`.
 
 ```bash
 python3 scripts/sync-connector.py --check
-bash scripts/build-macos-app.sh --no-self-test
+bash scripts/build-macos-app.sh
 .build/maclink/venv/bin/python -m unittest discover -s MackLink_Web/tests -p 'test_*.py'
 hdiutil verify dist/MacLink-Connector-arm64.dmg
 ```
