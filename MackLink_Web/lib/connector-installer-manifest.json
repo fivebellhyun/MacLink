@@ -1,20 +1,20 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "filename": "MacLink-Connector-arm64.dmg",
-  "size": 49576265,
-  "sha256": "a393e92f2bb1e78deaa17681952401882c6f057fb8aea99d856a901bd43c7c73",
+  "size": 49043651,
+  "sha256": "b944906a8b55a0f93e5b1fc41ad4e81c50e8246d80395101683662108b32eeba",
   "parts": [
     {
-      "path": "/downloads/connector/1.4.2-a393e92f2bb1e78deaa17681952401882c6f057fb8aea99d856a901bd43c7c73/part-000.bin",
+      "path": "/downloads/connector/1.4.3-b944906a8b55a0f93e5b1fc41ad4e81c50e8246d80395101683662108b32eeba/part-000.bin",
       "size": 20971520
     },
     {
-      "path": "/downloads/connector/1.4.2-a393e92f2bb1e78deaa17681952401882c6f057fb8aea99d856a901bd43c7c73/part-001.bin",
+      "path": "/downloads/connector/1.4.3-b944906a8b55a0f93e5b1fc41ad4e81c50e8246d80395101683662108b32eeba/part-001.bin",
       "size": 20971520
     },
     {
-      "path": "/downloads/connector/1.4.2-a393e92f2bb1e78deaa17681952401882c6f057fb8aea99d856a901bd43c7c73/part-002.bin",
-      "size": 7633225
+      "path": "/downloads/connector/1.4.3-b944906a8b55a0f93e5b1fc41ad4e81c50e8246d80395101683662108b32eeba/part-002.bin",
+      "size": 7100611
     }
   ]
 }
