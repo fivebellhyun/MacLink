@@ -1,4 +1,5 @@
-"""Packaging guard: the build self-test must complete a real WebRTC handshake."""
+"""Packaging guards: the build self-test's WebRTC handshake and the source launcher's file list."""
+import ast
 import sys
 import unittest
 from pathlib import Path
@@ -53,6 +54,29 @@ class WebRtcSelfTestTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'did not open'):
                 menubar.webrtc_self_test(timeout=.05)
         self.assertEqual(NeverOpens.closed, 2)
+
+
+class SourceLauncherTests(unittest.TestCase):
+    def test_source_launcher_copies_every_local_module_its_programs_import(self):
+        script = (CONNECTOR / 'Start-MacLink.command').read_text()
+        copy = next(line for line in script.splitlines() if line.startswith('cp maclink.py '))
+        copied = set(copy.split()[1:-1])
+        local = {path.stem for path in CONNECTOR.glob('*.py')}
+        needed, pending = set(), ['maclink', 'configure', 'autostart', 'diagnose']
+        while pending:
+            name = pending.pop()
+            if name in needed:
+                continue
+            needed.add(name)
+            for node in ast.walk(ast.parse((CONNECTOR / f'{name}.py').read_text())):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    modules = [node.module]
+                else:
+                    continue
+                pending += [module.split('.')[0] for module in modules if module.split('.')[0] in local]
+        self.assertEqual({f'{name}.py' for name in needed} - copied, set())
 
 
 if __name__ == '__main__':
