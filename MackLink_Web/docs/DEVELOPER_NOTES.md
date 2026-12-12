@@ -101,11 +101,13 @@ pnpm db:migrate:remote   # apply pending migrations before deploying a schema ch
 pnpm run deploy
 ```
 
-Build the Connector on macOS with a macOS 13-compatible Python 3.11–3.14. The app includes Python. The default build performs a non-connecting executable self-test; use `--no-self-test` when no invocation of the built executable is allowed. Static Mach-O and signature checks still run.
+Build the Connector on macOS with a macOS 13-compatible Python 3.11–3.14. The app includes Python. The default build runs an executable self-test. That test opens a WebRTC data channel between two in-process peers. It configures no ICE servers, so it contacts neither the MacLink service nor anything else outside the Mac. Use `--no-self-test` only when the built executable may not be run, and then do not publish that DMG. Static Mach-O and signature checks still run.
+
+`requirements.txt` pins the WebRTC transport stack (aiortc, pyOpenSSL, cryptography, aioice, pylibsrtp, pyee). With pyOpenSSL 26.5.x, ICE connects but the DTLS handshake never finishes. Change a pin only after the self-test and the real DTLS tests pass: `test_self_test`, `test_pcm_audio` and `test_system_audio`.
 
 ```bash
 python3 scripts/sync-connector.py --check
-bash scripts/build-macos-app.sh --no-self-test
+bash scripts/build-macos-app.sh
 .build/maclink/venv/bin/python -m unittest discover -s MackLink_Web/tests -p 'test_*.py'
 hdiutil verify dist/MacLink-Connector-arm64.dmg
 ```

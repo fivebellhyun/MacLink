@@ -194,7 +194,7 @@ bash scripts/build-macos-app.sh
 MACLINK_BUILD_PYTHON=/path/to/python3 bash scripts/build-macos-app.sh
 ```
 
-The script bundles Python and dependencies with PyInstaller, runs the app self-test and code-signature verification, then creates `dist/MacLink.app`, an architecture-specific DMG and a SHA-256 file. It does not publish a release. Adding `--install` copies the app to `~/Applications` if no existing app is present; it does not launch the app or enable launch at login.
+The script bundles Python and dependencies with PyInstaller, runs the app self-test (including a local WebRTC handshake that contacts no outside server) and code-signature verification, then creates `dist/MacLink.app`, an architecture-specific DMG and a SHA-256 file. It does not publish a release. Adding `--install` copies the app to `~/Applications` if no existing app is present; it does not launch the app or enable launch at login.
 
 After a maintainer publishes the DMG and checksum file to GitHub Releases, you can download and verify them with the repository's install script.
 

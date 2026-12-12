@@ -43,6 +43,41 @@ _MENU_ITEMS = (
 )
 
 
+WEBRTC_SELF_TEST_TIMEOUT = 20
+
+
+def webrtc_self_test(timeout=WEBRTC_SELF_TEST_TIMEOUT):
+    """Open a local WebRTC data channel, which needs a completed ICE+DTLS+SCTP stack.
+
+    Importing aiortc is not enough: an incompatible pyOpenSSL lets ICE connect and
+    then leaves every browser on "connecting" because DTLS never finishes.
+    """
+    async def handshake():
+        from aiortc import RTCConfiguration, RTCPeerConnection
+        # No ICE servers: only this Mac's own host candidates are used and nothing is contacted.
+        peers = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
+        offerer, answerer = peers
+        opened = asyncio.Event()
+        channel = offerer.createDataChannel('self-test')
+        channel.on('open', opened.set)
+        try:
+            await offerer.setLocalDescription(await offerer.createOffer())
+            await answerer.setRemoteDescription(offerer.localDescription)
+            await answerer.setLocalDescription(await answerer.createAnswer())
+            await offerer.setRemoteDescription(answerer.localDescription)
+            await asyncio.wait_for(opened.wait(), timeout)
+        finally:
+            for peer in peers:
+                await peer.close()
+
+    try:
+        asyncio.run(handshake())
+    except TimeoutError:
+        raise RuntimeError('The local WebRTC data channel did not open. '
+                           'Check the pinned aiortc/pyOpenSSL versions in requirements.txt.') from None
+    return 'ok'
+
+
 def self_test():
     import AppKit
     import Quartz
@@ -59,7 +94,8 @@ def self_test():
     import enrollment
     import pcm_audio
     registered = run_app(register_only=True)
-    print(json.dumps({'delegate': registered, 'native_ui': 'ok', 'version': VERSION, 'executable': sys.executable,
+    webrtc = webrtc_self_test()
+    print(json.dumps({'delegate': registered, 'native_ui': 'ok', 'webrtc': webrtc, 'version': VERSION, 'executable': sys.executable,
                       'frozen': bool(getattr(sys, 'frozen', False)),
                       'screen': bool(Quartz.CGPreflightScreenCaptureAccess()),
                       'accessibility': bool(ApplicationServices.AXIsProcessTrusted()),

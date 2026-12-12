@@ -201,7 +201,7 @@ bash scripts/build-macos-app.sh
 MACLINK_BUILD_PYTHON=/path/to/python3 bash scripts/build-macos-app.sh
 ```
 
-스크립트는 PyInstaller로 Python과 의존성을 묶고, 앱 자체 검사와 코드 서명 검증을 수행한 뒤 `dist/MacLink.app`, 아키텍처별 DMG, SHA-256 파일을 생성합니다. 릴리스를 게시하지는 않습니다. `--install`을 추가하면 기존 앱이 없는 경우 `~/Applications`에 복사하며, 앱 실행이나 로그인 시 실행 설정은 수행하지 않습니다.
+스크립트는 PyInstaller로 Python과 의존성을 묶고, 앱 자체 검사(외부 서버에 접속하지 않는 로컬 WebRTC 연결 확인 포함)와 코드 서명 검증을 수행한 뒤 `dist/MacLink.app`, 아키텍처별 DMG, SHA-256 파일을 생성합니다. 릴리스를 게시하지는 않습니다. `--install`을 추가하면 기존 앱이 없는 경우 `~/Applications`에 복사하며, 앱 실행이나 로그인 시 실행 설정은 수행하지 않습니다.
 
 관리자가 GitHub Releases에 해당 DMG와 체크섬 파일을 게시한 뒤에는 저장소의 설치 스크립트로 내려받고 검증할 수 있습니다.
 
