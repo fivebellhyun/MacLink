@@ -2,7 +2,7 @@
 """MacLink Connector. User-visible, permission-gated remote desktop host.
 No inbound listener. No shell commands are accepted from remote peers.
 """
-import argparse, asyncio, concurrent.futures, contextlib, json, os, signal, ssl, subprocess, sys, time
+import argparse, asyncio, concurrent.futures, contextlib, gc, json, os, signal, ssl, subprocess, sys, time
 from pathlib import Path
 from protocol import KEYS, valid
 from quality import QualitySettings
@@ -49,6 +49,20 @@ class SessionAuthorization:
 class AgentResponseError(RuntimeError):
  def __init__(self,status,message):
   super().__init__(message);self.status=status
+
+async def close_retired_peer(pc):
+ """Close a peer that no session uses any more, then free its memory now.
+
+ A closed peer is a large reference cycle (transports, sender and encoder state).
+ Python frees such cycles only in a full garbage collection, and those can be
+ far apart, so each ended session's buffers would otherwise linger and add up.
+ """
+ try:await pc.close()
+ except asyncio.CancelledError:raise
+ except Exception:pass
+ # This frame's own reference would keep the whole peer reachable.
+ del pc
+ gc.collect()
 
 async def close_attachment(state,authorization,controller,quality,expected=None,retire=None):
  """Detach before awaiting a peer close, so late teardown cannot clear its replacement."""
@@ -222,11 +236,7 @@ async def main(config_path,status_path=None):
     if permission is not None:return permission
     pause_local('permission');await asyncio.sleep(.025)
   def retire_peer(pc):
-   async def close_peer():
-    try:await pc.close()
-    except asyncio.CancelledError:raise
-    except Exception:pass
-   task=asyncio.create_task(close_peer());retirements.add(task);task.add_done_callback(retirements.discard)
+   task=asyncio.create_task(close_retired_peer(pc));retirements.add(task);task.add_done_callback(retirements.discard)
   async def close_local(expected=None):
    await close_attachment(state,authorization,controller,quality,expected,retire_peer)
    if state['session'] is None:permissions.set_active(False)

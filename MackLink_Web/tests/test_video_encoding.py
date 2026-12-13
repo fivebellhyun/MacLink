@@ -113,6 +113,40 @@ class VideoEncodingTests(unittest.TestCase):
             self.assertEqual(independent.target_bitrate, 4_000_000)
             encoding.close(); independent.close()
 
+    def test_close_frees_the_codec_context_at_once_but_never_under_a_running_encode(self):
+        # A closed session's peer is a reference cycle that can outlive the session for
+        # hours, and its encoder context alone is about 100 MB at 1080p.
+        for mime in ('video/VP8', 'video/H264'):
+            with self.subTest(mime=mime):
+                _, idle, _ = policy(mime)
+                self.assertTrue(idle.encode(frame())[0])
+                self.assertIsNotNone(idle._encoder.codec)
+                idle.close()
+                self.assertIsNone(idle._encoder.codec)
+                self.assertEqual(idle.encode(frame(index=1))[0], [])
+                self.assertIsNone(idle._encoder.codec)
+
+                _, busy, _ = policy(mime)
+                busy.encode(frame())
+                started, release = threading.Event(), threading.Event()
+                original = busy._encoder.encode
+                def slow(image, keyframe=False):
+                    started.set()
+                    if not release.wait(3):
+                        raise TimeoutError('Synthetic encoder barrier timed out.')
+                    return original(image, keyframe)
+                busy._encoder.encode = slow
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(busy.encode, frame(index=1))
+                    try:
+                        self.assertTrue(started.wait(2))
+                        busy.close()
+                        self.assertIsNotNone(busy._encoder.codec)
+                    finally:
+                        release.set()
+                    self.assertTrue(pending.result()[0])
+                self.assertIsNone(busy._encoder.codec)
+
     def test_h264_odd_portrait_and_large_frames_obey_receive_level(self):
         for asymmetry in ('0', '1'):
             quality, previous, selected = policy('video/H264')

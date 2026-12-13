@@ -167,6 +167,7 @@ class SessionVideoEncoding(Encoder):
         self._revision = 0
         self._applied = None
         self._closed = False
+        self._encoding = False
         self._configured = None
         self._context_policy = None
         self.encoded_size = None
@@ -235,19 +236,26 @@ class SessionVideoEncoding(Encoder):
             if self._closed:
                 return [], convert_timebase(frame.pts, frame.time_base, VIDEO_TIME_BASE)
             name, profile, revision, bitrate = self._name, self._profile, self._revision, self._target()
-        # Only this encoding thread mutates PyAV contexts. RTCP and quality
-        # changes update the tiny policy snapshot, never wait for frame encoding.
-        policy = (profile.fps, profile.max_bitrate)
-        if policy != self._context_policy:
-            self._encoder.codec = None
-            self._context_policy = policy
-        self._encoder.target_bitrate = bitrate
-        self._encoder.fps = profile.fps
-        if self._level is not None:
-            dimensions = h264_dimensions(frame.width, frame.height, profile.fps, self._level)
-            if dimensions != (frame.width, frame.height):
-                frame = frame.reformat(width=dimensions[0], height=dimensions[1])
-        payloads, timestamp = self._encoder.encode(frame, force_keyframe)
+            self._encoding = True
+        try:
+            # Only this encoding thread mutates PyAV contexts. RTCP and quality
+            # changes update the tiny policy snapshot, never wait for frame encoding.
+            policy = (profile.fps, profile.max_bitrate)
+            if policy != self._context_policy:
+                self._encoder.codec = None
+                self._context_policy = policy
+            self._encoder.target_bitrate = bitrate
+            self._encoder.fps = profile.fps
+            if self._level is not None:
+                dimensions = h264_dimensions(frame.width, frame.height, profile.fps, self._level)
+                if dimensions != (frame.width, frame.height):
+                    frame = frame.reformat(width=dimensions[0], height=dimensions[1])
+            payloads, timestamp = self._encoder.encode(frame, force_keyframe)
+        finally:
+            with self._lock:
+                self._encoding = False
+                if self._closed:
+                    self._release_context()
         if payloads:
             with self._lock:
                 if not self._closed and revision == self._revision:
@@ -258,9 +266,22 @@ class SessionVideoEncoding(Encoder):
     def pack(self, packet):
         raise ValueError('Pre-encoded packets cannot satisfy a screen encoding policy.')
 
+    def _release_context(self):
+        """Free the codec context now; call with the lock held and no encode running.
+
+        A closed session's peer connection is a reference cycle that lives until a full
+        garbage collection. Without this, each ended session kept a whole libvpx/x264
+        context (about 100 MB at 1080p) alive until then.
+        """
+        if self._encoder is not None:
+            self._encoder.codec = None
+
     def close(self):
         with self._lock:
             self._closed, self._applied = True, None
+            # An encode in progress releases the context itself when it finishes.
+            if not self._encoding:
+                self._release_context()
         quality = self._quality()
         if quality is not None and quality.encoding is self:
             quality.bind_encoding(None)

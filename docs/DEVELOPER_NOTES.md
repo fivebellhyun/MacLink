@@ -79,6 +79,8 @@ Viewer metadata polling, device online thresholds and server session leases rema
 
 Preserve source aspect ratio without upscaling. Odd dimensions can round down for codec alignment. These are settings, not measured throughput or guarantees. Negotiated codecs, congestion control, host performance and network conditions affect actual results. A current encoder acknowledgment marks a profile applied.
 
+Closing an attachment frees its encoder context at once; an encode that is already running frees it when it returns. A retired peer is a reference cycle, so the Connector collects it right after `pc.close()`. Otherwise each ended session's encoder (about 100 MB at 1080p) stayed in memory until Python's next full collection.
+
 ## Storage and migration
 
 D1 stores account/session metadata, device keys as hashes, owner/login-bound sessions, signaling and encrypted TURN configuration. The active app requires `DB`; it no longer needs an R2 binding. Migration `0006_remove_https_relay.sql` removes the retired input table and session transport discriminator. Keep historical migrations unchanged so existing databases can advance in order.
