@@ -1,6 +1,6 @@
-# MacLink 1.4.3 developer notes
+# MacLink 1.4.4 developer notes
 
-Connector source/local build and published website installer: **1.4.3**. The 1.4.2 DMG bundled pyOpenSSL 26.5.1, so browsers stayed on "connecting"; do not republish it. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
+Connector source/local build and published website installer: **1.4.4**. The 1.4.2 DMG bundled pyOpenSSL 26.5.1, so browsers stayed on "connecting"; do not republish it. Native bundle versions read `app_runtime.VERSION`; do not relabel an older public DMG when changing source versions.
 
 Update checks run only when requested. If GitHub has no stable public release, the Connector reads the fixed repository installer manifest and verifies its size and SHA-256 ETag against a HEAD request to the fixed website DMG URL. Unpublished source metadata cannot become an available update by itself. The check does not download or install the DMG, and a local version newer than the public installer displays the actual published version.
 
@@ -78,6 +78,8 @@ Viewer metadata polling, device online thresholds and server session leases rema
 | ultra | 2560 px | 60 | 16 / 40 Mbps |
 
 Preserve source aspect ratio without upscaling. Odd dimensions can round down for codec alignment. These are settings, not measured throughput or guarantees. Negotiated codecs, congestion control, host performance and network conditions affect actual results. A current encoder acknowledgment marks a profile applied.
+
+Closing an attachment frees its encoder context at once; an encode that is already running frees it when it returns. A retired peer is a reference cycle, so the Connector collects it right after `pc.close()`. Otherwise each ended session's encoder (about 100 MB at 1080p) stayed in memory until Python's next full collection.
 
 ## Storage and migration
 

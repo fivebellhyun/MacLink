@@ -1,16 +1,18 @@
 """Retain transport, but never extend screen/input authorization through an outage."""
 import asyncio
 import concurrent.futures
+import gc
 import sys
 import threading
 import unittest
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'connector'))
 from PIL import Image
 from aiortc.mediastreams import MediaStreamError
-from maclink import SessionAuthorization, close_attachment
+from maclink import SessionAuthorization, close_attachment, close_retired_peer
 from media import DesktopVideoTrack
 
 
@@ -87,6 +89,25 @@ class AuthorizationRecoveryTests(unittest.IsolatedAsyncioTestCase):
   # A new successful heartbeat is independent of the old peer's slow close.
   self.lease.confirm(active(1));self.assertTrue(self.lease.allows(active(1)))
   finish.set();await scheduled[0]
+
+ async def test_a_retired_peer_cycle_is_freed_without_waiting_for_a_full_collection(self):
+  # A closed peer is a reference cycle. Automatic full collections can be far
+  # apart in a long-running connector, and each ended session's buffers waited.
+  closed=[]
+  class Peer:
+   def __init__(self,fails):self.cycle=self;self.fails=fails
+   async def close(self):
+    closed.append(self.fails)
+    if self.fails:raise RuntimeError('synthetic close failure')
+  gc.disable()
+  try:
+   for fails in (False,True):
+    peer=Peer(fails);alive=weakref.ref(peer)
+    task=asyncio.create_task(close_retired_peer(peer));del peer
+    await task
+    self.assertIsNone(alive(),fails)
+  finally:gc.enable()
+  self.assertEqual(closed,[False,True])
 
  async def test_expired_lease_prevents_capture_and_same_peer_track_resumes(self):
   calls=[];pool=concurrent.futures.ThreadPoolExecutor(max_workers=1)
