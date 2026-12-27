@@ -62,7 +62,7 @@ The current release uses an ad-hoc signature and has no Developer ID signature o
 | System sound | Send the Mac's system audio over WebRTC. The microphone is not captured. |
 | View-only mode | Share the screen without granting mouse or keyboard control. |
 | WebRTC streaming | Connect directly or use an optional TURN relay. |
-| Windows keyboard mapping | Map Windows Ctrl shortcuts to Mac Command or configure modifier keys individually. |
+| Windows keyboard mapping | Use Windows Ctrl shortcuts as Mac Command shortcuts, switch between Korean and English with Caps Lock, or configure modifier keys individually. |
 | Mobile joystick | On phones and tablets, move the pointer with the joystick, click with the translucent A (left click) and B (right click) buttons and scroll with the wheel on the right. |
 | Mobile zoom and keyboard | Pinch with two fingers to zoom and pan the remote screen, and open the phone keyboard with the toolbar keyboard button to type text, including Korean. |
 | Quality presets | Select capture width, target frame rate and WebRTC encoder bitrate together. Ultra targets a maximum width of 2560 px at 60 fps. |
@@ -114,10 +114,15 @@ Open **Settings** in the remote viewer to adjust keyboard mapping and capture qu
 
 | Setting | Behavior |
 | --- | --- |
-| Swap Ctrl and Command | Send Windows Ctrl+C, Ctrl+V and Ctrl+Z as Mac Command shortcuts. |
+| Swap Ctrl and Command | On by default. Send Ctrl+C, Ctrl+V and Ctrl+Z as Mac Command shortcuts and the Windows key as Control. |
+| Caps Lock | Each press switches the Mac between Korean and English. |
 | Individual modifiers | Remap or disable Ctrl, Windows/Command, Alt/Option and Shift individually. |
 | Fast / Balanced / Sharp / Ultra | Select capture and WebRTC encoder targets. Actual quality depends on hardware, network conditions and the connection path. |
 | Fullscreen | Display the remote screen in fullscreen. Press Escape to return to the toolbar. |
+
+Caps Lock uses the Mac's **Select the previous input source** shortcut (⌃Space). If the language does not change, turn that item on under **System Settings → Keyboard → Keyboard Shortcuts → Input Sources** on the Mac. If you connect from another Mac that has **Use the Caps Lock key to switch to and from ABC** turned on, a short press may not reach the website, so turn that option off on the Mac you connect from.
+
+Keyboard mapping is saved in the browser, and a saved mapping takes precedence over the default. If you connect from another Mac and want its keys to stay as they are, choose **Keep original keys** under Quick setup.
 
 The local operating system or browser may handle reserved shortcuts before MacLink receives them. Refreshing the same browser tab can restore the connection using that tab's session storage. On another browser or computer, sign in to the same account and start a new connection from My devices.
 
