@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import ts from 'typescript';
 import {
- DEFAULT_KEYBOARD_MAPPING as native,
+ DEFAULT_KEYBOARD_MAPPING,
+ NATIVE_KEYBOARD_MAPPING as native,
  WINDOWS_KEYBOARD_MAPPING as windows,
  KEYBOARD_MAPPING_STORAGE,
  KeyboardMapper,
@@ -172,6 +175,23 @@ test('preset detection recognizes native, Windows swap and custom configurations
  assert.equal(mappingPreset({...native,Shift:'None'}),'custom');
 });
 
+test('quick setup and reset in the settings dialog apply the mapping they name',()=>{
+ const text=readFileSync(new URL('../components/remote-settings.tsx',import.meta.url),'utf8'),applied=[];
+ const root=ts.createSourceFile('remote-settings.tsx',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ const values={DEFAULT_KEYBOARD_MAPPING,NATIVE_KEYBOARD_MAPPING:native,WINDOWS_KEYBOARD_MAPPING:windows,onMappingChange:mapping=>applied.push(mapping)};
+ // Runs the handler of the innermost element that contains the given text.
+ const run=(marker,name,event)=>{
+  let element;
+  (function visit(node){if(ts.isJsxElement(node)&&node.getText(root).includes(marker))element=node;ts.forEachChild(node,visit);})(root);
+  const handler=element.openingElement.attributes.properties.find(item=>item.name?.getText(root)===name);
+  new Function(...Object.keys(values),'return '+handler.initializer.expression.getText(root))(...Object.values(values))(event);
+ };
+ run('id="keyboard-preset"','onChange',{target:{value:'native'}});
+ run('id="keyboard-preset"','onChange',{target:{value:'windows'}});
+ run('기본값으로 되돌리기','onClick');
+ assert.deepEqual(applied,[native,windows,DEFAULT_KEYBOARD_MAPPING]);
+});
+
 test('valid saved settings round trip under the dedicated storage key',()=>{
  const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
  const custom={...windows,Alt:'Control',Shift:'None'};
@@ -181,17 +201,25 @@ test('valid saved settings round trip under the dedicated storage key',()=>{
  assert.equal(mappingPreset(readKeyboardMapping(storage)),'custom');
 });
 
-test('invalid or unavailable storage falls back to an independent native mapping',()=>{
+test('a browser without saved settings swaps Control and the Windows key',()=>{
+ const initial=readKeyboardMapping({getItem:()=>null});
+ assert.deepEqual(initial,{Control:'Meta',Meta:'Control',Alt:'Alt',Shift:'Shift'});
+ assert.equal(mappingPreset(initial),'windows');
+ // Someone who already chose the original keys keeps them.
+ assert.deepEqual(readKeyboardMapping({getItem:()=>JSON.stringify(native)}),native);
+});
+
+test('invalid or unavailable storage falls back to an independent default mapping',()=>{
  const invalid=[null,'','{','null','[]','{}',JSON.stringify({...native,Control:'KeyC'}),JSON.stringify({...native,Meta:42}),JSON.stringify({Control:'Meta',Meta:'Control',Alt:'Alt'})];
  for(const value of invalid){
   const result=readKeyboardMapping({getItem:()=>value});
-  assert.deepEqual(result,native);
-  assert.notEqual(result,native);
+  assert.deepEqual(result,DEFAULT_KEYBOARD_MAPPING);
+  assert.notEqual(result,DEFAULT_KEYBOARD_MAPPING);
  }
- assert.deepEqual(readKeyboardMapping({getItem(){throw new Error('storage blocked');}}),native);
+ assert.deepEqual(readKeyboardMapping({getItem(){throw new Error('storage blocked');}}),DEFAULT_KEYBOARD_MAPPING);
  const fallback=readKeyboardMapping({getItem:()=>null});
  fallback.Control='None';
- assert.deepEqual(readKeyboardMapping({getItem:()=>null}),native);
+ assert.deepEqual(readKeyboardMapping({getItem:()=>null}),DEFAULT_KEYBOARD_MAPPING);
  const savedWithExtra={...windows,unexpected:'discard me'};
  assert.deepEqual(readKeyboardMapping({getItem:()=>JSON.stringify(savedWithExtra)}),windows);
 });

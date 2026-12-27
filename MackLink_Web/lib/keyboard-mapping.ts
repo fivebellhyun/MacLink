@@ -2,8 +2,10 @@ export const MODIFIER_KEYS = ['Control', 'Meta', 'Alt', 'Shift'] as const;
 export type ModifierKey = typeof MODIFIER_KEYS[number];
 export type ModifierTarget = ModifierKey | 'None';
 export type KeyboardMapping = Record<ModifierKey, ModifierTarget>;
-export const DEFAULT_KEYBOARD_MAPPING: KeyboardMapping = {Control:'Control', Meta:'Meta', Alt:'Alt', Shift:'Shift'};
+export const NATIVE_KEYBOARD_MAPPING: KeyboardMapping = {Control:'Control', Meta:'Meta', Alt:'Alt', Shift:'Shift'};
 export const WINDOWS_KEYBOARD_MAPPING: KeyboardMapping = {Control:'Meta', Meta:'Control', Alt:'Alt', Shift:'Shift'};
+// Ctrl and the Windows key start swapped. A mapping saved in this browser always wins.
+export const DEFAULT_KEYBOARD_MAPPING = WINDOWS_KEYBOARD_MAPPING;
 export const KEYBOARD_MAPPING_STORAGE = 'maclink.keyboard-mapping.v1';
 export type RemoteKey = {type:'key'; code:string; down:boolean};
 export type ModifierSnapshot = {ctrlKey:boolean; metaKey:boolean; altKey:boolean; shiftKey:boolean};
@@ -25,7 +27,7 @@ export function writeKeyboardMapping(storage:Pick<Storage,'setItem'>,mapping:Key
  try{storage.setItem(KEYBOARD_MAPPING_STORAGE,JSON.stringify(mapping));return true;}catch{return false;}
 }
 export function mappingPreset(mapping:KeyboardMapping):'native'|'windows'|'custom' {
- if(MODIFIER_KEYS.every(key=>mapping[key]===DEFAULT_KEYBOARD_MAPPING[key]))return 'native';
+ if(MODIFIER_KEYS.every(key=>mapping[key]===NATIVE_KEYBOARD_MAPPING[key]))return 'native';
  if(MODIFIER_KEYS.every(key=>mapping[key]===WINDOWS_KEYBOARD_MAPPING[key]))return 'windows';
  return 'custom';
 }

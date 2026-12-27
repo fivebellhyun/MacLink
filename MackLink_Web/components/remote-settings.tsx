@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowRight,Keyboard,Settings2,X} from 'lucide-react';
 import {useLocale,LanguageSwitcher} from '@/components/locale-provider';
-import {DEFAULT_KEYBOARD_MAPPING,WINDOWS_KEYBOARD_MAPPING,MODIFIER_KEYS,mappingPreset,type KeyboardMapping,type ModifierTarget} from '@/lib/keyboard-mapping';
+import {DEFAULT_KEYBOARD_MAPPING,NATIVE_KEYBOARD_MAPPING,WINDOWS_KEYBOARD_MAPPING,MODIFIER_KEYS,mappingPreset,type KeyboardMapping,type ModifierTarget} from '@/lib/keyboard-mapping';
 
 const sourceLabels={Control:'Ctrl',Meta:'Windows / Command',Alt:'Alt / Option',Shift:'Shift'};
 const targetLabels={Control:'Control ⌃',Meta:'Command ⌘',Alt:'Option ⌥',Shift:'Shift ⇧',None:'사용 안 함'};
@@ -38,9 +38,9 @@ export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,
    {viewOnly&&<p className="remote-settings-note">{t('현재 세션은 보기 전용입니다. 키보드 설정은 원격 제어 세션에서 사용할 수 있습니다.')}</p>}
    <fieldset disabled={viewOnly}>
     <label htmlFor="keyboard-preset">{t('빠른 설정')}</label>
-    <select id="keyboard-preset" value={preset} onChange={e=>{if(e.target.value==='native')onMappingChange({...DEFAULT_KEYBOARD_MAPPING});if(e.target.value==='windows')onMappingChange({...WINDOWS_KEYBOARD_MAPPING});}}>
-     <option value="native">{t('기본 매핑 · 원래 키 그대로')}</option>
+    <select id="keyboard-preset" value={preset} onChange={e=>{if(e.target.value==='native')onMappingChange({...NATIVE_KEYBOARD_MAPPING});if(e.target.value==='windows')onMappingChange({...WINDOWS_KEYBOARD_MAPPING});}}>
      <option value="windows">{t('Ctrl ↔ Command 교환 · Windows 추천')}</option>
+     <option value="native">{t('원래 키 그대로 · Mac 추천')}</option>
      <option value="custom" disabled>{t('직접 지정 · 아래에서 변경')}</option>
     </select>
     {mapping.Control==='Meta'&&<div className="keyboard-mapping-example"><strong>{t('Windows 단축키를 익숙하게')}</strong><p><kbd>Ctrl</kbd> + <kbd>C</kbd><ArrowRight size={13}/><kbd>⌘</kbd> + <kbd>C</kbd></p><small>{t('복사 · 붙여넣기 · 실행 취소를 Ctrl+C / V / Z로')}</small></div>}
