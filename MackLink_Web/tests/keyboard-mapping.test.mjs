@@ -8,6 +8,7 @@ import {
  WINDOWS_KEYBOARD_MAPPING as windows,
  KEYBOARD_MAPPING_STORAGE,
  KeyboardMapper,
+ isCapsLockPress,
  mappingPreset,
  readKeyboardMapping,
  validKeyboardMapping,
@@ -109,6 +110,28 @@ test('reset forgets released remote keys and ignores orphan keyups',()=>{
  assert.deepEqual(mapper.key('MetaLeft',false,windows),[]);
  assert.deepEqual(mapper.key('',true,windows),[]);
  assert.deepEqual(mapper.key('ControlLeft',true,windows),[key('MetaLeft',true)]);
+});
+
+test('releasing everything lifts each remote key once and restores modifiers still held here',()=>{
+ const mapper=new KeyboardMapper(),custom={...native,Control:'Meta'},held=flags({ctrlKey:true,shiftKey:true});
+ mapper.key('ControlLeft',true,custom);mapper.key('MetaLeft',true,custom);mapper.key('ShiftRight',true,custom);mapper.key('KeyA',true,custom);
+ assert.deepEqual(mapper.releaseAll(),[key('MetaLeft',false),key('ShiftRight',false),key('KeyA',false)]);
+ assert.deepEqual(mapper.releaseAll(),[]);
+ // The physical keyup of an already released letter is not sent twice.
+ assert.deepEqual(mapper.event({code:'KeyA',...held},false,custom),[key('MetaLeft',true),key('ShiftLeft',true)]);
+ assert.deepEqual(mapper.modifiers(flags(),custom),[key('MetaLeft',false),key('ShiftLeft',false)]);
+});
+
+test('one physical Caps Lock press counts once on every device',()=>{
+ const caps={code:'CapsLock',repeat:false};
+ // Windows, Linux, Android and iPadOS send a keydown, repeats while held, and a keyup.
+ assert.equal(isCapsLockPress(caps,true,false),true);
+ assert.equal(isCapsLockPress({...caps,repeat:true},true,false),false);
+ assert.equal(isCapsLockPress(caps,false,false),false);
+ // A Mac sends only a keydown for one press and only a keyup for the next.
+ assert.equal(isCapsLockPress(caps,true,true),true);
+ assert.equal(isCapsLockPress(caps,false,true),true);
+ for(const onMac of [false,true])assert.equal(isCapsLockPress({code:'KeyA'},true,onMac),false);
 });
 
 test('local Meta release recovers omitted letter keyups even when Meta is remapped',()=>{

@@ -76,6 +76,7 @@ export const remoteMessages: Record<string, string> = {
  '접속 기기의 키': 'Key on this device',
  '맥북으로 보낼 키': 'Key sent to MacBook',
  '왼쪽 / 오른쪽 각각 적용': 'Applies to left and right keys',
+ 'Caps Lock을 누를 때마다 맥북의 한/영이 바뀝니다. 바뀌지 않으면 맥북의 시스템 설정 → 키보드 → 키보드 단축키 → 입력 소스에서 ‘이전 입력 소스 선택’(⌃Space)을 켜세요.': 'Each Caps Lock press switches the MacBook between Korean and English. If it does not, turn on “Select the previous input source” (⌃Space) in System Settings → Keyboard → Keyboard Shortcuts → Input Sources on the MacBook.',
  '기본값으로 되돌리기': 'Restore defaults',
  '화면을 클릭하면 변경한 설정으로 입력합니다. Shift + Esc로 입력을 해제할 수 있습니다. 상단의 ⌘C · ⌘V · ⌘Tab 버튼은 항상 Mac 단축키를 보냅니다.': 'Click the screen to use the updated mapping. Press Shift + Esc to release input. The ⌘C, ⌘V, and ⌘Tab toolbar buttons always send Mac shortcuts.',
  'Windows 키 조합, Alt+Tab 등 운영체제나 브라우저가 먼저 처리하는 단축키는 전달되지 않을 수 있습니다.': 'Shortcuts handled by the operating system or browser, such as Windows key combinations and Alt+Tab, may not be forwarded.',

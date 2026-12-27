@@ -32,11 +32,21 @@ export function mappingPreset(mapping:KeyboardMapping):'native'|'windows'|'custo
  return 'custom';
 }
 
+/**
+ * Whether this event is a new press of Caps Lock. Browsers on a Mac send one event per press: a
+ * keydown, or a keyup when the lock turns off. Others, iPads included, send both for every press.
+ */
+export function isCapsLockPress(event:{code:string;repeat?:boolean},down:boolean,onMac:boolean):boolean {
+ return event.code==='CapsLock'&&(onMac||(down&&!event.repeat));
+}
+
 // Remember the destination from keydown until keyup, including shared targets.
 // All events leaving this class use the existing native input protocol.
 export class KeyboardMapper {
  private pressed = new Map<string,string|null>();
  reset(){this.pressed.clear();}
+ /** Release everything held on the Mac. Modifiers that stay down here return with the next event. */
+ releaseAll():RemoteKey[] {return [...this.pressed.keys()].flatMap(code=>this.release(code));}
  key(code:string,down:boolean,mapping:KeyboardMapping):RemoteKey[] {
   if(!code)return [];
   if(down){
