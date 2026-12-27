@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowRight,Keyboard,Settings2,X} from 'lucide-react';
 import {useLocale,LanguageSwitcher} from '@/components/locale-provider';
-import {DEFAULT_KEYBOARD_MAPPING,WINDOWS_KEYBOARD_MAPPING,MODIFIER_KEYS,mappingPreset,type KeyboardMapping,type ModifierTarget} from '@/lib/keyboard-mapping';
+import {DEFAULT_KEYBOARD_MAPPING,NATIVE_KEYBOARD_MAPPING,WINDOWS_KEYBOARD_MAPPING,MODIFIER_KEYS,mappingPreset,type KeyboardMapping,type ModifierTarget} from '@/lib/keyboard-mapping';
 
 const sourceLabels={Control:'Ctrl',Meta:'Windows / Command',Alt:'Alt / Option',Shift:'Shift'};
 const targetLabels={Control:'Control ⌃',Meta:'Command ⌘',Alt:'Option ⌥',Shift:'Shift ⇧',None:'사용 안 함'};
@@ -38,9 +38,9 @@ export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,
    {viewOnly&&<p className="remote-settings-note">{t('현재 세션은 보기 전용입니다. 키보드 설정은 원격 제어 세션에서 사용할 수 있습니다.')}</p>}
    <fieldset disabled={viewOnly}>
     <label htmlFor="keyboard-preset">{t('빠른 설정')}</label>
-    <select id="keyboard-preset" value={preset} onChange={e=>{if(e.target.value==='native')onMappingChange({...DEFAULT_KEYBOARD_MAPPING});if(e.target.value==='windows')onMappingChange({...WINDOWS_KEYBOARD_MAPPING});}}>
-     <option value="native">{t('기본 매핑 · 원래 키 그대로')}</option>
+    <select id="keyboard-preset" value={preset} onChange={e=>{if(e.target.value==='native')onMappingChange({...NATIVE_KEYBOARD_MAPPING});if(e.target.value==='windows')onMappingChange({...WINDOWS_KEYBOARD_MAPPING});}}>
      <option value="windows">{t('Ctrl ↔ Command 교환 · Windows 추천')}</option>
+     <option value="native">{t('원래 키 그대로 · Mac 추천')}</option>
      <option value="custom" disabled>{t('직접 지정 · 아래에서 변경')}</option>
     </select>
     {mapping.Control==='Meta'&&<div className="keyboard-mapping-example"><strong>{t('Windows 단축키를 익숙하게')}</strong><p><kbd>Ctrl</kbd> + <kbd>C</kbd><ArrowRight size={13}/><kbd>⌘</kbd> + <kbd>C</kbd></p><small>{t('복사 · 붙여넣기 · 실행 취소를 Ctrl+C / V / Z로')}</small></div>}
@@ -48,6 +48,7 @@ export function RemoteSettings({open,onOpenChange,mapping,onMappingChange,saved,
     <div className="keyboard-mapping-list">{MODIFIER_KEYS.map(source=><div className="keyboard-mapping-row" key={source}><label htmlFor={'mapping-'+source}>{t(sourceLabels[source])}<small>{t('왼쪽 / 오른쪽 각각 적용')}</small></label><ArrowRight size={14}/><select id={'mapping-'+source} value={mapping[source]} onChange={e=>onMappingChange({...mapping,[source]:e.target.value as ModifierTarget})}>{[...MODIFIER_KEYS,'None'].map(target=><option key={target} value={target}>{t(targetLabels[target as ModifierTarget])}</option>)}</select></div>)}</div>
     <button type="button" className="keyboard-reset" onClick={()=>onMappingChange({...DEFAULT_KEYBOARD_MAPPING})}>{t('기본값으로 되돌리기')}</button>
    </fieldset>
+   <p className="remote-settings-note">{t('Caps Lock을 누를 때마다 맥북의 한/영이 바뀝니다. 바뀌지 않으면 맥북의 시스템 설정 → 키보드 → 키보드 단축키 → 입력 소스에서 ‘이전 입력 소스 선택’(⌃Space)을 켜세요.')}</p>
    <p className="remote-settings-note">{t('화면을 클릭하면 변경한 설정으로 입력합니다. Shift + Esc로 입력을 해제할 수 있습니다. 상단의 ⌘C · ⌘V · ⌘Tab 버튼은 항상 Mac 단축키를 보냅니다.')}</p>
    <p className="remote-settings-note">{t('Windows 키 조합, Alt+Tab 등 운영체제나 브라우저가 먼저 처리하는 단축키는 전달되지 않을 수 있습니다.')}</p>
    {onDiagnostics&&<section className="connection-diagnostics" aria-labelledby="connection-diagnostics-title">

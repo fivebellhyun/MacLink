@@ -14,7 +14,8 @@ import {ZOOM_IDENTITY,pinchZoom,settleZoom,zoomTransform,type ZoomView,type Poin
 import {useLocale} from '@/components/locale-provider';
 import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll} from '@/lib/screen-continuity';
 import {ConnectionDiagnostics,buildConnectionReport} from '@/lib/connection-diagnostics';
-import {KeyboardMapper,DEFAULT_KEYBOARD_MAPPING,readKeyboardMapping,writeKeyboardMapping,type KeyboardMapping} from '@/lib/keyboard-mapping';
+import {KeyboardMapper,DEFAULT_KEYBOARD_MAPPING,isCapsLockPress,readKeyboardMapping,writeKeyboardMapping,type KeyboardMapping} from '@/lib/keyboard-mapping';
+import {InputSourceSwitch} from '@/lib/input-source-switch';
 import {DEFAULT_VIDEO_QUALITY,QUALITY_PROFILES,isVideoQuality,qualityProfileLabel,qualityProfileDescription,type VideoQuality} from '@/lib/quality';
 import {CONNECTOR_RELEASES_URL,CONNECTOR_DOWNLOAD_URL} from '@/lib/connector-download';
 import {createPeer,makeOffer,describeRoute,rememberConnection,forgetConnection,type StoredConnection,type IceConfig,type ConnectionMode} from '@/lib/remote-client';
@@ -55,6 +56,8 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  const peer=useRef(s.peer),channel=useRef(s.channel),generation=useRef(s.generation||0),needsResume=useRef(!s.peer),restarting=useRef(false),disconnectedAt=useRef(0),lifecycle=useRef(0);
  const pointerMoves=useRef<PointerMoveScheduler<any>|null>(null);
  if(!pointerMoves.current)pointerMoves.current=new PointerMoveScheduler(event=>{if(!active.current||!live.current||inputBlocked.current||closed.current||s.mode!=='control'||!focused.current)return true;return transmitInput(event,true);});
+ const inputSource=useRef<InputSourceSwitch|null>(null);
+ if(!inputSource.current)inputSource.current=new InputSourceSwitch(event=>send(event));
  const ice=useRef(s.iceConfig),connectionMode=useRef<ConnectionMode>(s.connectionMode==='tls'?'tls':'auto'),tlsTried=useRef(s.connectionMode==='tls');
  const [networkNote,setNetworkNote]=useState(s.iceConfig?.warning||'');
  const qualityRevision=useRef(0),qualityPending=useRef(false);
@@ -119,10 +122,16 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   try{c.send(message);seq.current++;return true;}catch{c.close();holdScreen();disconnectedAt.current=Date.now();return false;}
  }
  function send(e:any){
-  if(e.type==='release'){keyboard.current.reset();pointerMoves.current?.cancel();}
+  if(e.type==='release'){keyboard.current.reset();pointerMoves.current?.cancel();inputSource.current?.cancel();}
   if(!active.current||s.mode!=='control'||((!live.current||inputBlocked.current)&&!['release','ping'].includes(e.type)))return;
   if(e.type==='pointer'&&e.action==='move'){pointerMoves.current?.enqueue(e);return;}
-  pointerMoves.current?.flush();transmitInput(e);
+  inputSource.current?.releaseControl();pointerMoves.current?.flush();transmitInput(e);
+ }
+ function sendKey(e:React.KeyboardEvent,down:boolean){
+  // Caps Lock itself never reaches the Mac: every press switches between Korean and English there.
+  // An iPad also calls itself a Mac, but its main pointer is a finger.
+  if(e.code==='CapsLock'){if(isCapsLockPress(e,down,!touchDevice&&navigator.platform.startsWith('Mac'))){for(const event of keyboard.current.releaseAll())send(event);inputSource.current?.press(e.timeStamp);}return;}
+  for(const event of keyboard.current.event(e,down,mapping.current))send(event);
  }
  function tryNextTransport(){
   if(closed.current||!active.current||restarting.current)return;
@@ -208,7 +217,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   const offline=()=>{diagnostics.current.record('network',{reason:'network-offline'});holdScreen();inputBlocked.current=true;setChecking(true);setStatus('네트워크 복구 대기 · 자동 재시도');};
   const unload=()=>{release();stopPcm();pauseOpus();peer.current?.close();};const online=()=>{diagnostics.current.record('network',{reason:'network-online'});clearTimeout(timer);void poll();};
   window.addEventListener('blur',release);document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',unload);window.addEventListener('online',online);window.addEventListener('offline',offline);
-  void poll();return()=>{closed.current=true;pointerMoves.current?.cancel();hostAudio.current.bind(null);++lifecycle.current;clearTimeout(timer);clearInterval(pingTimer);clearInterval(routeTimer);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',unload);window.removeEventListener('online',online);window.removeEventListener('offline',offline);stopVideoFrames.current();picture.current?.clear();stopPcm();peer.current?.close();if(audio.current){audio.current.pause();audio.current.srcObject=null;}if(video.current)video.current.srcObject=null;};
+  void poll();return()=>{closed.current=true;pointerMoves.current?.cancel();inputSource.current?.cancel();hostAudio.current.bind(null);++lifecycle.current;clearTimeout(timer);clearInterval(pingTimer);clearInterval(routeTimer);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',unload);window.removeEventListener('online',online);window.removeEventListener('offline',offline);stopVideoFrames.current();picture.current?.clear();stopPcm();peer.current?.close();if(audio.current){audio.current.pause();audio.current.srcObject=null;}if(video.current)video.current.srcObject=null;};
  },[]);
  const coords=(e:React.PointerEvent)=>{const el=video.current;if(!el)return null;const r=el.getBoundingClientRect();const w=video.current!.videoWidth,h=video.current!.videoHeight;if(!w||!h)return null;const scale=Math.min(r.width/w,r.height/h);const left=r.left+(r.width-w*scale)/2,top=r.top+(r.height-h*scale)/2;const x=(e.clientX-left)/(w*scale),y=(e.clientY-top)/(h*scale);return{x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y)),inside:x>=0&&x<=1&&y>=0&&y<=1};};
  function pointer(e:React.PointerEvent,action:string){if(e.pointerType==='touch'){touchPointer(e,action);return;}if(!ready||!live.current||inputBlocked.current||s.mode!=='control'||settingsOpen)return;const c=coords(e);if(!c||(!c.inside&&action==='down'))return;e.preventDefault();if(action==='down'){surface.current?.focus();surface.current?.setPointerCapture(e.pointerId);focused.current=true;setInputOn(true);}if(!focused.current)return;cursor.current.set(c.x,c.y);for(const event of keyboard.current.modifiers(e,mapping.current))send(event);send({type:'pointer',action,x:c.x,y:c.y,button:e.button<0?0:e.button});if(action==='up'&&surface.current?.hasPointerCapture(e.pointerId))surface.current.releasePointerCapture(e.pointerId);}
@@ -242,7 +251,9 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   e.preventDefault();if(!canControl())return;focused.current=true;
   // Phone keyboards often leave `code` empty; their special keys are matched by name and tapped.
   if(!e.code){if(down&&SOFT_KEYS.has(e.key))tapKey(e.key);return;}
-  for(const event of keyboard.current.event(e,down,mapping.current))send(event);
+  // Caps lock on the phone's own keyboard is for capitals, which arrive as text.
+  if(e.code==='CapsLock'&&keyboardWanted.current)return;
+  sendKey(e,down);
  }
  // Mirrors the hidden field's text onto the Mac, including composing Korean, and clears it
  // between words so it stays short. Clearing waits for composition to end so the IME keeps state.
@@ -315,7 +326,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  function touchMove(x:number,y:number){if(touchInput())send({type:'pointer',action:'move',x,y,button:0});}
  function touchWheel(dy:number){if(touchInput())send({type:'wheel',dx:0,dy:Math.max(-2000,Math.min(2000,dy))});}
  function touchButton(button:0|2,down:boolean){if(down&&!touchInput())return false;send({type:'pointer',action:down?'down':'up',x:cursor.current.x,y:cursor.current.y,button});return true;}
- function key(e:React.KeyboardEvent,down:boolean){if(s.mode!=='control'||!live.current||inputBlocked.current||!focused.current||settingsOpen)return;if(e.nativeEvent.isComposing){if(!down)for(const event of keyboard.current.key(e.code,false,mapping.current))send(event);return;}e.preventDefault();if(e.code==='Escape'&&e.shiftKey){releaseInput();surface.current?.blur();return;}for(const event of keyboard.current.event(e,down,mapping.current))send(event);}
+ function key(e:React.KeyboardEvent,down:boolean){if(s.mode!=='control'||!live.current||inputBlocked.current||!focused.current||settingsOpen)return;if(e.nativeEvent.isComposing){if(!down)for(const event of keyboard.current.key(e.code,false,mapping.current))send(event);return;}e.preventDefault();if(e.code==='Escape'&&e.shiftKey){releaseInput();surface.current?.blur();return;}sendKey(e,down);}
  function shortcut(code:string){if(!ready||!live.current||inputBlocked.current)return;releaseInput();send({type:'key',code:'MetaLeft',down:true});send({type:'key',code,down:true});send({type:'key',code,down:false});send({type:'key',code:'MetaLeft',down:false});}
  return <div className="remote-overlay"><header className="remote-toolbar"><div className="remote-title"><Monitor size={19}/><div><strong>{s.name}</strong><small title={t(problem||status)}><span className={'dot '+(ready&&!checking?'green':'')}/>{t(hasFrame&&!ready?'연결 복구 중 · 마지막 화면 유지':checking?'연결 상태 확인 중':ready?transport:status)}{latency!==null?' · '+latency+' ms':''}{dimensions?' · '+dimensions:''}</small></div></div><div className="remote-tools"><label className="quality-picker" title={t('송출 해상도와 목표 프레임 수를 조절합니다. 실제 크기는 맥 화면과 연결 상태에 따라 달라집니다.')+' '+qualityProfileDescription(QUALITY_PROFILES.find(p=>p.id===quality)!,t)}><span>{t('화질')}</span><select aria-label={t('원격 화면 화질')} value={quality} disabled={!qualitySupported||qualityPending.current||restarting.current} onChange={e=>void changeQuality(e.target.value)}>{QUALITY_PROFILES.map(p=><option key={p.id} value={p.id}>{qualityProfileLabel(p,t)}</option>)}</select><small aria-live="polite">{t(qualitySaving?'전달 중':qualitySupported&&qualityApplied!==quality?'적용 중':qualitySupported?'적용됨':'')}</small></label><button className={audioBlocked?'audio-blocked':''} onClick={toggleAudio} disabled={!hasAudio||!ready||checking} aria-pressed={soundEnabled&&!audioBlocked} title={t(audioBlocked?'소리를 재생하려면 눌러 주세요.':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':audioSupported===false?'시스템 소리를 지원하는 연결 프로그램이 필요합니다.':'시스템 소리 대기 중')}><span aria-hidden="true">{soundEnabled&&!audioBlocked?<Volume2 size={17}/>:<VolumeX size={17}/>}</span><span>{t(audioBlocked?'소리 켜기':hasAudio?soundEnabled?'소리 끄기':'소리 켜기':'시스템 소리')}</span></button>{quality==='ultra'&&pcmCapable&&pcmAvailable&&soundEnabled&&!pcm.current&&<button onClick={startPcmFromGesture} disabled={!ready||checking} title={t('PCM 소리 켜기')}>{t('PCM 소리 켜기')}</button>}<small className="audio-format" aria-live="polite">{pcmPhase==='playing'?t('PCM 48kHz 스테레오'):pcmPhase==='buffering'?t('PCM 버퍼링 중'):opusPlaying?'Opus':''}</small>{s.mode==='control'&&<>{touchDevice&&<JoystickToggle enabled={touchMode==='joystick'} onChange={on=>chooseTouchMode(on?'joystick':'touch')}/>}<button title={t('맥에서 복사')} onClick={()=>shortcut('KeyC')} disabled={!ready||checking}>⌘C</button><button title={t('맥에서 붙여넣기')} onClick={()=>shortcut('KeyV')} disabled={!ready||checking}>⌘V</button><button title={t('맥 앱 전환')} onClick={()=>shortcut('Tab')} disabled={!ready||checking}>⌘Tab</button></>}<button title={t('전체 화면 · Esc로 나가기')} disabled={!ready&&!hasFrame} onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen();else void surface.current?.requestFullscreen().catch(()=>setProblem('전체 화면 전환을 사용할 수 없습니다.'));}}><Maximize size={18}/></button><button title={t('원격 연결 설정')} aria-label={t('원격 연결 설정')} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings2 size={18}/><span>{t('설정')}</span></button><button className="disconnect" onClick={()=>end()}><Power size={16}/><span>{t('연결 종료')}</span></button></div></header>
   {qualitySupported===false&&<div className="remote-quality-note">{t('화질을 선택하려면 맥북에 최신 MacLink 메뉴바 앱을 설치하고 연결을 다시 시작하세요.')} <a href={CONNECTOR_DOWNLOAD_URL} download>{t('앱 받기')}</a> · <a href={CONNECTOR_RELEASES_URL} target="_blank" rel="noreferrer">{t('릴리스')}</a></div>}
