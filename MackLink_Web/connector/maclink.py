@@ -146,6 +146,7 @@ async def main(config_path,status_path=None):
  from pcm_audio import CHANNEL_LABEL,SystemPCMSender,install_audio_encoding
  from aiortc import RTCPeerConnection,RTCSessionDescription,RTCConfiguration,RTCIceServer,RTCRtpSender
  from video_encoding import install_video_encoding
+ from transport_pacing import install_consent_tolerance
  config=load_config(Path(config_path));site=config['site'];device=config['device'];token=config['token']
  from urllib.parse import urlparse
  u=urlparse(site)
@@ -315,6 +316,7 @@ async def main(config_path,status_path=None):
     audio_transceiver.setCodecPreferences([codec for codec in RTCRtpSender.getCapabilities('audio').codecs if codec.mimeType.lower()=='audio/opus'])
     try:install_audio_encoding(audio_sender)
     except Exception:pass
+    install_consent_tolerance(pc)
     await pc.setLocalDescription(await pc.createAnswer())
     if not current(owner,s,pc):return
     await api('answer',{'session':s['id'],'generation':s.get('generation',0),'answer':pc.localDescription.sdp})
