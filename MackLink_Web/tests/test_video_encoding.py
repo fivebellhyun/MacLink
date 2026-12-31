@@ -35,10 +35,15 @@ def frame(image=None, dimensions=(640, 360), index=0, fps=60):
     return value
 
 
-def policy(mime, name='ultra', level='33'):
+class Clock:
+    def __init__(self): self.now = 100.0
+    def __call__(self): return self.now
+
+
+def policy(mime, name='ultra', level='33', clock=None):
     quality = QualitySettings()
     quality.select(name)
-    encoding = SessionVideoEncoding(quality)
+    encoding = SessionVideoEncoding(quality, **({'clock': clock} if clock else {}))
     selected = codec(mime, level)
     encoding.configure(selected)
     quality.bind_encoding(encoding)
@@ -49,17 +54,20 @@ class VideoEncodingTests(unittest.TestCase):
     def test_real_codec_targets_exceed_old_clamps_and_feedback_can_reduce_them(self):
         for mime in ('video/VP8', 'video/H264'):
             with self.subTest(mime=mime):
-                quality, encoding, selected = policy(mime)
+                clock = Clock()
+                quality, encoding, selected = policy(mime, clock=clock)
                 self.assertIsNone(encoding.applied_profile)
                 decoder = get_decoder(selected)
                 packets, timestamp = encoding.encode(frame())
                 self.assertTrue(packets)
                 decoded = decoder.decode(JitterFrame(b''.join(depayload(selected, packet) for packet in packets), timestamp))
                 self.assertEqual((decoded[-1].width, decoded[-1].height), (640, 360))
-                self.assertEqual(encoding._encoder.codec.bit_rate, 16_000_000)
+                # An unknown path starts moderately; receiver feedback raises the rate.
+                self.assertEqual(encoding._encoder.codec.bit_rate, 4_000_000)
                 self.assertEqual(encoding._encoder.codec.framerate, Fraction(60))
                 self.assertEqual(encoding.applied_profile, 'ultra')
                 encoding.target_bitrate = 90_000_000
+                clock.now += 11
                 encoding.encode(frame(index=1))
                 self.assertEqual(encoding._encoder.codec.bit_rate, 40_000_000)
                 encoding.target_bitrate = 200_000
@@ -79,6 +87,7 @@ class VideoEncodingTests(unittest.TestCase):
             rates = []
             for name in ('low', 'ultra'):
                 _, encoding, _ = policy(mime, name)
+                encoding.target_bitrate = PROFILES[name].target_bitrate
                 sizes = [sum(map(len, encoding.encode(frame(image, index=index,fps=PROFILES[name].fps))[0])) for index, image in enumerate(images)]
                 rates.append(sum(sizes[2:]))
                 encoding.close()

@@ -48,5 +48,7 @@ export function watchVideoFrames(video:HTMLVideoElement,options:{isCurrent:()=>b
 /** Keep a healthy transport through a short signaling outage, within the server lease. */
 export function canRetryLivePoll(status:number|undefined,lastConfirmed:number,now:number,healthy:boolean):boolean {
  const transient=status===undefined||status===429||(status>=500&&status<=599);
- return transient&&healthy&&lastConfirmed>0&&now>=lastConfirmed&&now-lastConfirmed<10000;
+ return transient&&healthy&&lastConfirmed>0&&now>=lastConfirmed&&now-lastConfirmed<16000;
 }
+/** One slow status check is not a lost authorization: the Connector enforces its own 17 second lease. */
+export function canKeepInput(lastConfirmed:number,now:number):boolean {return lastConfirmed>0&&now>=lastConfirmed&&now-lastConfirmed<8000;}

@@ -12,7 +12,8 @@ import {VirtualCursor} from '@/lib/virtual-pointer';
 import {imeDiff} from '@/lib/ime-diff';
 import {ZOOM_IDENTITY,pinchZoom,settleZoom,zoomTransform,type ZoomView,type Point} from '@/lib/pinch-zoom';
 import {useLocale} from '@/components/locale-provider';
-import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll} from '@/lib/screen-continuity';
+import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll,canKeepInput} from '@/lib/screen-continuity';
+import {TransportRecovery,transportLost} from '@/lib/transport-recovery';
 import {ConnectionDiagnostics,buildConnectionReport} from '@/lib/connection-diagnostics';
 import {KeyboardMapper,DEFAULT_KEYBOARD_MAPPING,isCapsLockPress,readKeyboardMapping,writeKeyboardMapping,type KeyboardMapping} from '@/lib/keyboard-mapping';
 import {InputSourceSwitch} from '@/lib/input-source-switch';
@@ -58,12 +59,14 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  if(!pointerMoves.current)pointerMoves.current=new PointerMoveScheduler(event=>{if(!active.current||!live.current||inputBlocked.current||closed.current||s.mode!=='control'||!focused.current)return true;return transmitInput(event,true);});
  const inputSource=useRef<InputSourceSwitch|null>(null);
  if(!inputSource.current)inputSource.current=new InputSourceSwitch(event=>send(event));
- const ice=useRef(s.iceConfig),connectionMode=useRef<ConnectionMode>(s.connectionMode==='tls'?'tls':'auto'),tlsTried=useRef(s.connectionMode==='tls');
+ const ice=useRef(s.iceConfig),connectionMode=useRef<ConnectionMode>(s.connectionMode==='tls'?'tls':'auto');
+ const recovery=useRef<TransportRecovery|null>(null);
+ if(!recovery.current)recovery.current=new TransportRecovery(connectionMode.current);
  const [networkNote,setNetworkNote]=useState(s.iceConfig?.warning||'');
  const qualityRevision=useRef(0),qualityPending=useRef(false);
  const [quality,setQuality]=useState<VideoQuality>(DEFAULT_VIDEO_QUALITY),[qualityApplied,setQualityApplied]=useState<VideoQuality|null>(null),[qualitySupported,setQualitySupported]=useState<boolean|null>(null),[qualitySaving,setQualitySaving]=useState(false),[qualityError,setQualityError]=useState('');
  const [status,setStatus]=useState(s.status==='approved'?'자동 연결 중':'연결 준비'),[transport,setTransport]=useState('연결 준비'),[ready,setReady]=useState(false),[inputOn,setInputOn]=useState(false),[problem,setProblem]=useState(''),[dimensions,setDimensions]=useState(''),[latency,setLatency]=useState<number|null>(null);
- async function req(path:string,method='GET',body?:unknown){const r=await fetch('/api/sessions/'+s.id+path,{method,credentials:'same-origin',headers:{'Accept-Language':localeRef.current,Authorization:'Bearer '+s.token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path===''?3000:10000)});if(!r.ok){const d:any=await r.json().catch(()=>null);throw Object.assign(new Error(d?.error||'HTTP '+r.status),{status:r.status});}return r;}
+ async function req(path:string,method='GET',body?:unknown){const r=await fetch('/api/sessions/'+s.id+path,{method,credentials:'same-origin',headers:{'Accept-Language':localeRef.current,Authorization:'Bearer '+s.token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path===''?5000:10000)});if(!r.ok){const d:any=await r.json().catch(()=>null);throw Object.assign(new Error(d?.error||'HTTP '+r.status),{status:r.status});}return r;}
  async function changeQuality(value:string){
   if(!isVideoQuality(value)||!qualitySupported||qualityPending.current||restarting.current||closed.current)return;
   qualityPending.current=true;const revision=++qualityRevision.current,g=generation.current;
@@ -136,7 +139,8 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
  function tryNextTransport(){
   if(closed.current||!active.current||restarting.current)return;
   diagnostics.current.record('transport',{generation:generation.current,reason:'ice-timeout'});
-  if(ice.current?.tls443&&!tlsTried.current){tlsTried.current=true;void reconnect(generation.current,'tls');return;}
+  const mode=recovery.current!.next(ice.current?.tls443===true,performance.now());
+  if(mode){void reconnect(generation.current,mode);return;}
   void end(ice.current?.turnEnabled?'직접 연결과 TURN 연결에 실패했습니다. 네트워크 설정을 확인한 뒤 다시 접속해 주세요.':'직접 연결에 실패했습니다. 호스트의 연결 설정에서 TURN을 등록하거나 다른 네트워크를 사용해 주세요.');
  }
  async function updateRoute(p:RTCPeerConnection){try{const label=await describeRoute(p);if(peer.current===p&&!closed.current)setTransport(label);}catch{}}
@@ -171,7 +175,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   p.onconnectionstatechange=()=>{
    if(peer.current!==p||closed.current)return;
    diagnostics.current.record('peer-state',{generation:generation.current,state:p.connectionState});
-   if(p.connectionState==='connected'){disconnectedAt.current=0;setTransport('WebRTC · 경로 확인 중');setStatus('연결됨 · 시간 제한 없음');void updateRoute(p);}
+   if(p.connectionState==='connected'){disconnectedAt.current=0;recovery.current!.connected(performance.now());setTransport('WebRTC · 경로 확인 중');setStatus('연결됨 · 시간 제한 없음');void updateRoute(p);}
    if(p.connectionState==='disconnected'){holdScreen();disconnectedAt.current=Date.now();}
    if(p.connectionState==='failed'){holdScreen();tryNextTransport();}
   };
@@ -180,7 +184,9 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   c.onclose=()=>{if(peer.current===p&&!closed.current){diagnostics.current.record('data-channel',{generation:generation.current,state:'closed',reason:'channel-closed'});holdScreen();disconnectedAt.current=Date.now();}};
   c.onmessage=e=>{if(channel.current!==c)return;try{const msg=JSON.parse(e.data);if(msg.type==='pong'&&live.current)setLatency(Math.round(performance.now()-msg.t));}catch{}};
  }
- async function reconnect(serverGeneration:number,preferred:ConnectionMode=connectionMode.current){
+ /** Input needs a recent authorization, whether the status check failed or is still waiting. */
+ function blockStaleInput(){if(!active.current||inputBlocked.current||!lastConfirmed.current||canKeepInput(lastConfirmed.current,performance.now()))return;releaseInput();inputBlocked.current=true;stopPcm();pauseOpus();setChecking(true);}
+ async function reconnect(serverGeneration:number,preferred:ConnectionMode=recovery.current!.resumeMode(performance.now())){
   if(restarting.current||closed.current)return;restarting.current=true;const run=lifecycle.current;
   diagnostics.current.record('reconnect',{generation:serverGeneration,reason:'resume'});
   send({type:'release'});closeTransport();answered.current=0;seq.current=0;
@@ -189,11 +195,14 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
   try{
    const config:IceConfig=await (await req('/ice')).json();if(closed.current||run!==lifecycle.current)return;
    ice.current=config;setNetworkNote(config.warning||'');
-   pair=createPeer(config,preferred);peer.current=pair.peer;channel.current=pair.channel;connectionMode.current=preferred;tlsTried.current=preferred==='tls';wire(pair.peer,pair.channel,pair.pcmChannel);
+   // Without a TURN route the fallback cannot be built; an explicit TLS choice still reports that.
+   if(preferred==='tls'&&!config.tls443&&recovery.current!.preferred==='auto')preferred='auto';
+   pair=createPeer(config,preferred);peer.current=pair.peer;channel.current=pair.channel;connectionMode.current=preferred;recovery.current!.started(preferred);wire(pair.peer,pair.channel,pair.pcmChannel);
    const offer=await makeOffer(pair.peer);if(closed.current||run!==lifecycle.current){pair.peer.close();return;}
    const r=await req('/resume','POST',{offer,generation:serverGeneration});const d:any=await r.json();
    if(closed.current||run!==lifecycle.current){pair.peer.close();return;}
-   generation.current=d.generation;needsResume.current=false;rememberConnection({...s,generation:d.generation,status:d.status,connectionMode:preferred});
+   if(peer.current!==pair.peer){pair.peer.close();generation.current=d.generation;needsResume.current=true;return;}
+   generation.current=d.generation;needsResume.current=false;rememberConnection({...s,generation:d.generation,status:d.status,connectionMode:recovery.current!.preferred});
   }catch(e){pair?.peer.close();if(run===lifecycle.current&&!closed.current){needsResume.current=true;peer.current=undefined;setProblem((e as Error).message);setStatus('연결 복구 대기 · 자동 재시도');}}
   finally{restarting.current=false;}
  }
@@ -208,10 +217,10 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
     active.current=d.status==='active';setStatus(d.status==='approved'?(connectionMode.current==='tls'?'TURN/TLS 443 연결 준비 중':'자동 연결 중'):'연결 중 · 시간 제한 없음');
     if(d.answer&&!answered.current&&peer.current){const answerPeer=peer.current;await answerPeer.setRemoteDescription({type:'answer',sdp:d.answer});if(closed.current||run!==lifecycle.current||pollGeneration!==generation.current||answerPeer!==peer.current)return;answered.current=Date.now();}
     if(active.current&&ice.current?.expiresAt&&Date.now()>ice.current.expiresAt-300000){void reconnect(d.generation);return;}
-    if(active.current&&((answered.current&&Date.now()-answered.current>(ice.current?.turnEnabled?25000:15000)&&(peer.current?.connectionState!=='connected'||channel.current?.readyState!=='open'))||(disconnectedAt.current&&Date.now()-disconnectedAt.current>5000)))tryNextTransport();
-   }catch(e){if(!closed.current&&run===lifecycle.current){if([401,403,404].includes((e as Error&{status?:number}).status||0)){void end((e as Error).message,true);return;}if(pollGeneration!==generation.current||pollPeer!==peer.current)return;const httpStatus=(e as Error&{status?:number}).status;diagnostics.current.record('status-error',{generation:generation.current,httpStatus});if(canRetryLivePoll(httpStatus,lastConfirmed.current,performance.now(),active.current&&peer.current?.connectionState==='connected'&&channel.current?.readyState==='open')){releaseInput();inputBlocked.current=true;stopPcm();pauseOpus();setChecking(true);retrySoon=true;}else{retrySoon=false;needsResume.current=true;send({type:'release'});closeTransport();setProblem((e as Error).message);setStatus('네트워크 복구 대기 · 자동 재시도');}}}
+    if(active.current&&((answered.current&&Date.now()-answered.current>(ice.current?.turnEnabled?25000:15000)&&(peer.current?.connectionState!=='connected'||channel.current?.readyState!=='open'))||transportLost(disconnectedAt.current,Date.now(),peer.current?.connectionState==='disconnected'&&channel.current?.readyState==='open')))tryNextTransport();
+   }catch(e){if(!closed.current&&run===lifecycle.current){if([401,403,404].includes((e as Error&{status?:number}).status||0)){void end((e as Error).message,true);return;}if(pollGeneration!==generation.current||pollPeer!==peer.current||restarting.current)return;const httpStatus=(e as Error&{status?:number}).status;diagnostics.current.record('status-error',{generation:generation.current,httpStatus});if(canRetryLivePoll(httpStatus,lastConfirmed.current,performance.now(),active.current&&peer.current?.connectionState==='connected'&&channel.current?.readyState==='open')){retrySoon=true;blockStaleInput();}else{retrySoon=false;needsResume.current=true;send({type:'release'});closeTransport();setProblem((e as Error).message);setStatus('네트워크 복구 대기 · 자동 재시도');}}}
    finally{polling=false;if(!closed.current&&run===lifecycle.current)timer=setTimeout(poll,retrySoon?500:needsResume.current?4000:2000);}}
-  pingTimer=setInterval(()=>{syncHostAudio();syncPcmReady();pcm.current?.watchdog();if(active.current&&channel.current?.readyState==='open'&&channel.current.bufferedAmount<1024)try{channel.current.send(JSON.stringify({type:'ping',t:performance.now()}));}catch{}},500);
+  pingTimer=setInterval(()=>{blockStaleInput();syncHostAudio();syncPcmReady();pcm.current?.watchdog();if(active.current&&channel.current?.readyState==='open'&&channel.current.bufferedAmount<1024)try{channel.current.send(JSON.stringify({type:'ping',t:performance.now()}));}catch{}},500);
   routeTimer=setInterval(()=>{if(peer.current?.connectionState==='connected')void updateRoute(peer.current);},2000);
   const release=()=>{send({type:'release'});focused.current=false;setInputOn(false);};const hidden=()=>{if(document.hidden)release();else{clearTimeout(timer);void poll();}};
   const offline=()=>{diagnostics.current.record('network',{reason:'network-offline'});holdScreen();inputBlocked.current=true;setChecking(true);setStatus('네트워크 복구 대기 · 자동 재시도');};
@@ -345,7 +354,7 @@ export function RemoteViewer({session:s,onEnd}:{session:RemoteSession;onEnd:(rea
    {touchDevice&&touchMode==='joystick'&&s.mode==='control'&&(ready||hasFrame)&&<TouchControls cursor={cursor.current} screen={screenRect} disabled={!ready||checking||settingsOpen} onMove={touchMove} onButton={touchButton} onWheel={touchWheel}/>}
    {!ready&&!hasFrame&&<div className="remote-wait"><div className="waiting-orbit"><Monitor size={40} strokeWidth={1.3}/><LoaderCircle size={22} className="spin"/></div><h2>{t(status)}</h2><p>{t('맥북의 연결 프로그램이 실행 중이어야 합니다.')}<br/>{t(ice.current?.turnEnabled?'직접 연결과 TURN 중계 경로를 확인하고 있습니다.':'TURN 미설정 · 직접 연결을 시도합니다.')}</p><button className="button button-white" onClick={()=>end()}>{t('연결 취소')}</button></div>}
   </div><audio ref={audio} className="remote-audio" aria-hidden="true"/>
-  <RemoteSettings open={settingsOpen} onOpenChange={setSettingsOpen} mapping={keyboardMapping} onMappingChange={changeKeyboardMapping} saved={keyboardSaved} viewOnly={s.mode!=='control'} onDiagnostics={connectionReport} onReconnectTls={active.current&&ice.current?.tls443?()=>{setSettingsOpen(false);tlsTried.current=true;void reconnect(generation.current,'tls');}:undefined}/>
+  <RemoteSettings open={settingsOpen} onOpenChange={setSettingsOpen} mapping={keyboardMapping} onMappingChange={changeKeyboardMapping} saved={keyboardSaved} viewOnly={s.mode!=='control'} onDiagnostics={connectionReport} onReconnectTls={active.current&&ice.current?.tls443?()=>{setSettingsOpen(false);recovery.current!.prefer('tls');void reconnect(generation.current,'tls');}:undefined}/>
 
  </div>;
 }

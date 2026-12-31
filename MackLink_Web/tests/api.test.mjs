@@ -374,7 +374,7 @@ test('account approval lasts while the login is valid and old fixed invitation t
 test('genuinely expired browser and Mac leases suspend active sharing',async()=>{
  for(const lease of ['browser','device']){
   const h=harness(),d=await register(h);await online(h,d);const s=await connect(h,d);await active(h,d,s);
-  if(lease==='device')h.sqlite.prepare('UPDATE devices SET seen=? WHERE id=?').run(Date.now()-16000,d.id);else h.sqlite.prepare('UPDATE sessions SET seen=? WHERE id=?').run(Date.now()-21000,s.id);
+  if(lease==='device')h.sqlite.prepare('UPDATE devices SET seen=? WHERE id=?').run(Date.now()-21000,d.id);else h.sqlite.prepare('UPDATE sessions SET seen=? WHERE id=?').run(Date.now()-21000,s.id);
   assert.equal((await (await h.call('sessions/'+s.id,{token:s.token})).json()).status,'reconnecting');
  }
 });

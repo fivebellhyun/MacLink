@@ -6,17 +6,20 @@ globals or sender classes are patched. An incompatible private interface fails
 that attachment's setup rather than silently using the old 1.5/3Mbps ceilings.
 
 Targets/ceilings are bounded fidelity policies, not hardware/network maxima or
-lossless promises. REMB may lower them to 100kbps. H264 obeys the negotiated
+lossless promises. REMB and a measured
+queue may lower them to 100kbps, and the sender is paced (transport_pacing). H264 obeys the negotiated
 Baseline level even when this requires smaller output than the requested native
 size, and rounds odd dimensions down for 4:2:0. VP8 should be preferred for large
 desktops. Video and remote input use WebRTC exclusively.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import multiprocessing
 import re
 import threading
+import time
 import weakref
 from fractions import Fraction
 
@@ -30,9 +33,24 @@ from aiortc.mediastreams import VIDEO_TIME_BASE, convert_timebase
 from aiortc.sdp import SessionDescription
 
 from quality import PROFILES
+from transport_pacing import MIN_PACING_BITRATE, PacedVideoTransport, PathMonitor, ice_connection
 
 SUPPORTED_AIORTC = '1.15.0'
 MIN_FEEDBACK_BITRATE = 100_000
+#: Begin here and let receiver feedback raise the rate; an unknown path must not start with a burst.
+START_BITRATE = 4_000_000
+#: PyAV cannot change a running encoder's rate: a new context always starts with a keyframe.
+#: Tolerate a mismatch (the pacer enforces the real rate) and replace the context rarely.
+RATE_DOWN, RATE_UP = 0.6, 1.6
+RATE_DOWN_INTERVAL, RATE_UP_INTERVAL = 3.0, 10.0
+#: Picture-loss requests repeat while the answering keyframe is still in flight.
+KEYFRAME_INTERVAL = 1.0
+#: A single frame may use at most this share of the average frame budget (percent).
+MAX_INTRA_RATE = 700
+#: Queueing delay above the path's own round trip (seconds): reduce the rate, or call the path clear.
+QUEUE_HIGH, QUEUE_CLEAR = 0.15, 0.05
+#: A clear path may absorb a keyframe quickly; a queueing one gets barely more than the target rate.
+CLEAR_PACING, QUEUED_PACING = 2.5, 1.1
 
 # Baseline Annex A limits: maximum macroblocks/frame, macroblocks/s and bits/s.
 # Primary reference: x264 common/tables.c, x264_levels (ITU-T H.264 Annex A).
@@ -112,7 +130,7 @@ class _PolicyVp8Encoder(Vp8Encoder):
             self.codec.options = {'bufsize': str(self.target_bitrate), 'cpu-used': '-6',
                                   'deadline': 'realtime', 'lag-in-frames': '0',
                                   'minrate': str(self.target_bitrate), 'maxrate': str(self.target_bitrate),
-                                  'noise-sensitivity': '4', 'overshoot-pct': '15', 'partitions': '0',
+                                  'max-intra-rate': str(MAX_INTRA_RATE), 'noise-sensitivity': '4', 'overshoot-pct': '15', 'partitions': '0',
                                   'static-thresh': '1', 'undershoot-pct': '100'}
             self.codec.thread_count = number_of_threads(frame.width * frame.height, multiprocessing.cpu_count())
         return super().encode(frame, force_keyframe)
@@ -154,8 +172,17 @@ class _PolicyH264Encoder(H264Encoder):
 
 
 class SessionVideoEncoding(Encoder):
-    def __init__(self, quality):
+    def __init__(self, quality, clock=time.monotonic):
         self._lock = threading.Lock()
+        self._clock = clock
+        self._context_bitrate = None
+        self._context_at = self._keyframe_at = None
+        self._keyframe_due = False
+        self._path_limit = None
+        self._path_at = None
+        self._queued = True
+        self._proven = 0
+        self._monitor = None
         self._quality = weakref.ref(quality)
         self._sender = None
         self._original_send = None
@@ -180,13 +207,79 @@ class SessionVideoEncoding(Encoder):
             if self._closed:
                 return
             self._name, self._profile = name, profile
-            self._requested = min(profile.target_bitrate, self._feedback) if self._feedback is not None else profile.target_bitrate
+            self._requested = min(profile.target_bitrate, self._feedback if self._feedback is not None else START_BITRATE)
             self._revision += 1
             self._applied = None
 
     def _target(self):
         ceiling = min(self._profile.max_bitrate, self._codec_limit or self._profile.max_bitrate)
-        return max(min(MIN_FEEDBACK_BITRATE, ceiling), min(self._requested, ceiling))
+        # Receiver estimates collapse on an idle desktop and recover slowly. A rate that really
+        # crossed the path without queueing is stronger evidence than such an estimate.
+        requested = max(self._requested, int(self._proven * .9))
+        if self._path_limit is not None:
+            requested = min(requested, self._path_limit)
+        return max(min(MIN_FEEDBACK_BITRATE, ceiling), min(requested, ceiling))
+
+    def pacing_bitrate(self):
+        with self._lock:
+            return self._target() * (QUEUED_PACING if self._queued else CLEAR_PACING)
+
+    def observe_path(self, queue, rtt):
+        """React to a standing queue that the receiver's own estimate tolerates.
+
+        A TCP relay never loses packets; it only delays them, often steadily enough
+        that the receiver reports no overuse while every input reply waits in line.
+        """
+        with self._lock:
+            now = self._clock()
+            elapsed = 0 if self._path_at is None else now - self._path_at
+            if queue > QUEUE_HIGH:
+                self._queued = True
+                # One reduction per round trip: earlier reports describe the older rate.
+                if self._path_at is None or elapsed > max(1.0, rtt):
+                    self._path_limit = max(MIN_PACING_BITRATE, int(self._target() * .8))
+                    self._proven = min(self._proven, self._path_limit)
+                    self._path_at = now
+            elif queue < QUEUE_CLEAR:
+                if self._path_limit is None:
+                    self._queued = False
+                elif elapsed >= 1:
+                    self._path_limit = int(self._path_limit * 1.15 ** min(elapsed, 5))
+                    self._path_at = now
+                    if self._path_limit >= max(self._requested, self._proven):
+                        self._path_limit = None
+
+    def observe_throughput(self, bitrate):
+        """Record a rate the path carried for a whole window without queueing or loss."""
+        with self._lock:
+            self._proven = max(self._proven, int(min(bitrate, self._profile.max_bitrate)))
+
+    def observe_loss(self):
+        """Heavy retransmission disproves the recorded rate; follow the receiver again."""
+        with self._lock:
+            self._proven = 0
+
+    def _choose_bitrate(self, target, force_keyframe):
+        """Return the context rate for this frame and whether it must be a keyframe."""
+        now = self._clock()
+        force = force_keyframe or self._keyframe_due
+        # The first frame answers every earlier request by itself.
+        if force and self._keyframe_at is not None and now - self._keyframe_at < KEYFRAME_INTERVAL:
+            self._keyframe_due, force = True, False
+        current = self._context_bitrate
+        if current is None or self._encoder.codec is None:
+            replace = True
+        else:
+            age, ratio = now - self._context_at, target / current
+            # A requested keyframe costs the same with a new context, so correct the rate for free.
+            replace = (force and abs(ratio - 1) > .1
+                       or ratio < RATE_DOWN and age >= RATE_DOWN_INTERVAL
+                       or ratio > RATE_UP and age >= RATE_UP_INTERVAL)
+        if replace:
+            self._context_bitrate, self._context_at = target, now
+        if replace or force:
+            self._keyframe_at, self._keyframe_due = now, False
+        return self._context_bitrate, force
 
     @property
     def target_bitrate(self):
@@ -244,6 +337,9 @@ class SessionVideoEncoding(Encoder):
             if policy != self._context_policy:
                 self._encoder.codec = None
                 self._context_policy = policy
+            bitrate, force_keyframe = self._choose_bitrate(bitrate, force_keyframe)
+            if self._encoder.codec is not None and self._encoder.codec.bit_rate != bitrate:
+                self._encoder.codec = None
             self._encoder.target_bitrate = bitrate
             self._encoder.fps = profile.fps
             if self._level is not None:
@@ -282,6 +378,8 @@ class SessionVideoEncoding(Encoder):
             # An encode in progress releases the context itself when it finishes.
             if not self._encoding:
                 self._release_context()
+        if self._monitor is not None:
+            self._monitor.close()
         quality = self._quality()
         if quality is not None and quality.encoding is self:
             quality.bind_encoding(None)
@@ -321,6 +419,13 @@ def install_video_encoding(sender, quality, *, remote_sdp):
             raise RuntimeError('The selected video codec was not offered by the peer.')
         controller.configure(selected, remote)
         sender._RTCRtpSender__encoder = controller
+        media_task = lambda: asyncio.current_task() is getattr(sender, '_RTCRtpSender__rtp_task', None)
+        monitor = PathMonitor(ice_connection(sender.transport), controller.observe_path)
+        sender._RTCRtpSender__transport = PacedVideoTransport(
+            sender.transport, controller.pacing_bitrate, media_task, monitor,
+            controller.observe_throughput, controller.observe_loss)
+        controller._monitor = monitor
+        monitor.start()
         await original(parameters)
 
     controller._sender = weakref.ref(sender)

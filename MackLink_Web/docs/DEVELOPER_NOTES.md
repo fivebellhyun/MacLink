@@ -68,6 +68,14 @@ Without fresh authorization for 17 seconds, the Connector pauses screen/system-a
 
 Viewer metadata polling, device online thresholds and server session leases remain necessary. Data-channel pings never extend the authorization lease. Diagnostic reports allow only states/counters and omit SDP, ICE addresses, credentials, screen contents and keystrokes.
 
+## Congestion control and reconnection
+
+Video, sound and input share one WebRTC transport; over TURN/TLS it is one TCP stream, so queued video delays every input reply. `transport_pacing.py` measures the queue with ICE connectivity checks (100 ms apart while video is sent) and paces only the video sender. While more than 80 ms is queued, video drops to 400 kbps; when no check is answered it waits. Frame rate falls instead of latency rising. The encoder starts at no more than 4 Mbps, then follows the receiver estimate, a proven clear throughput and the measured queue. PyAV cannot change a running encoder's rate and every new context starts with a keyframe, so contexts are replaced rarely and repeated keyframe requests are merged for one second.
+
+aioice treats an ICE consent reply slower than 500 ms as lost and closes the connection after six. `install_consent_tolerance` keeps it for the 30 seconds that RFC 7675 allows.
+
+`lib/transport-recovery.ts` chooses the next route. A route that lasted 30 seconds is retried first, so automatic mode never stays on TURN/TLS after one drop. A session that has connected ends only after six consecutive failed attempts. The viewer blocks input after eight seconds without confirmed authorization; the Connector's 17-second lease is unchanged.
+
 ## Quality targets
 
 | Profile | Maximum width | Target FPS | Target / maximum encoder rate |
