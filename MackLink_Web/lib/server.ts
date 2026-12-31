@@ -45,7 +45,7 @@ export async function handleApi(req: Request, env: Bindings): Promise<Response> 
     const finish=async(s:Row,reason:string,guardGeneration=false)=>{await sql("UPDATE sessions SET status='ended',reason=?,offer='',answer=NULL WHERE id=?"+(guardGeneration?' AND generation=?':''),reason,s.id,...(guardGeneration?[s.generation]:[])).run();};
     const suspend=async(s:Row,reason:string)=>{await sql("UPDATE sessions SET status='reconnecting',reason=?,offer='',answer=NULL WHERE id=? AND generation=? AND status IN ('active','approved')",reason,s.id,s.generation).run();};
     // Recheck freshness in the mutation: a heartbeat can arrive after the stale read.
-    const expireLease=async(s:Row,reason:string,checkDevice=false)=>{const r=await sql("UPDATE sessions SET status='reconnecting',reason=?,offer='',answer=NULL WHERE id=? AND generation=? AND status IN ('approved','active') AND (seen<?"+(checkDevice?" OR EXISTS (SELECT 1 FROM devices WHERE devices.id=sessions.device AND enabled=1 AND seen<?)":"")+")",reason,s.id,s.generation,now-20000,...(checkDevice?[now-15000]:[])).run();return !!r.meta.changes;};
+    const expireLease=async(s:Row,reason:string,checkDevice=false)=>{const r=await sql("UPDATE sessions SET status='reconnecting',reason=?,offer='',answer=NULL WHERE id=? AND generation=? AND status IN ('approved','active') AND (seen<?"+(checkDevice?" OR EXISTS (SELECT 1 FROM devices WHERE devices.id=sessions.device AND enabled=1 AND seen<?)":"")+")",reason,s.id,s.generation,now-20000,...(checkDevice?[now-20000]:[])).run();return !!r.meta.changes;};
     const cleanup=async(device:string)=>{const stale=await sql("SELECT * FROM sessions WHERE device=? AND status!='ended' AND status IN ('approved','active') AND seen<?",device,now-20000).all<Row>();for(const s of stale.results)await expireLease(s,'네트워크 복구를 기다리고 있습니다.');};
     // Queries on a device's sessions repeat status!='ended' so SQLite can use the partial index
  // sessions_device_live and read only live sessions, not every past connection (D1 bills rows read).
@@ -59,7 +59,7 @@ export async function handleApi(req: Request, env: Bindings): Promise<Response> 
       if(s!.status!=='ended') {
         const d=await sql('SELECT enabled,seen FROM devices WHERE id=?',s!.device).first<Row>();
         if(!d?.enabled){await finish(s!,'기기 접속 권한이 해제되었습니다.');s!.status='ended';}
-        else if(s!.seen<now-20000 || d.seen<now-15000){await expireLease(s!,'맥북 또는 네트워크 복구를 기다리고 있습니다.',true);s=await sql('SELECT * FROM sessions WHERE id=?',id).first<Row>();assert(s,404,'세션을 찾을 수 없습니다.');}
+        else if(s!.seen<now-20000 || d.seen<now-20000){await expireLease(s!,'맥북 또는 네트워크 복구를 기다리고 있습니다.',true);s=await sql('SELECT * FROM sessions WHERE id=?',id).first<Row>();assert(s,404,'세션을 찾을 수 없습니다.');}
       }
       return s!;
     };

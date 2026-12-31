@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll} from '../lib/screen-continuity.ts';
+import {ScreenFrameBuffer,watchVideoFrames,canRetryLivePoll,canKeepInput} from '../lib/screen-continuity.ts';
 
 // Resizing a real canvas clears its pixels. Preserve that behavior so a failed
 // snapshot cannot accidentally pass by leaving an old JavaScript value behind.
@@ -197,7 +197,7 @@ test('fallback cleanup clears the timer and guards a callback already taken by t
 test('healthy live transports can retry only transient poll failures within the last confirmed lease window',()=>{
  for(const status of [undefined,429,500,502,503,504,599]){
   assert.equal(canRetryLivePoll(status,1000,1000,true),true,`status ${status} at confirmation`);
-  assert.equal(canRetryLivePoll(status,1000,10999,true),true,`status ${status} before deadline`);
+  assert.equal(canRetryLivePoll(status,1000,16999,true),true,`status ${status} before deadline`);
  }
 });
 
@@ -209,10 +209,15 @@ test('hard authorization failures and transports without a confirmed healthy con
  }
 });
 
-test('live poll retry stops exactly at ten seconds and rejects a clock earlier than confirmation',()=>{
+test('live poll retry stops exactly at sixteen seconds and rejects a clock earlier than confirmation',()=>{
  for(const status of [undefined,429,503]){
-  assert.equal(canRetryLivePoll(status,1000,11000,true),false,'exact deadline');
-  assert.equal(canRetryLivePoll(status,1000,11001,true),false,'expired deadline');
+  assert.equal(canRetryLivePoll(status,1000,17000,true),false,'exact deadline');
+  assert.equal(canRetryLivePoll(status,1000,17001,true),false,'expired deadline');
   assert.equal(canRetryLivePoll(status,1000,999,true),false,'clock moved backwards');
  }
+});
+
+test('one slow status check keeps input, but a stale confirmation does not',()=>{
+ assert.equal(canKeepInput(1000,1000),true);assert.equal(canKeepInput(1000,8999),true);
+ assert.equal(canKeepInput(1000,9000),false);assert.equal(canKeepInput(0,10),false);assert.equal(canKeepInput(1000,999),false);
 });
